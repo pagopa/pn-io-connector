@@ -26,13 +26,7 @@ public class IOConnectorRequestEntity {
     private String xPagopaIoConCxId;
     private String recipientTaxId;
     private String senderServiceId;
-    @ToString.Exclude
-    private String subject;
-    @ToString.Exclude
-    private String markdown;
-    private List<Attachment> attachments;
-    private Boolean sensitiveContent;
-    private PaymentData paymentData;
+    private String messageId;
     private List<Event> eventList;
     private String status;
     private String pollingMaxDate;

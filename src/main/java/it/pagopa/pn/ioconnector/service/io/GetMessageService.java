@@ -2,18 +2,21 @@ package it.pagopa.pn.ioconnector.service.io;
 
 import it.pagopa.pn.commons.utils.MDCUtils;
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetMessageNotFoundException;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadAttachmentDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponse;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponseAttachmentsInner;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponseDetails;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.utils.IoConnectorMDCUtils;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,7 @@ import static it.pagopa.pn.ioconnector.utils.LogUtils.GET_MESSAGE_DETAILS;
 public class GetMessageService {
 
     private final IOConnectorRequestDao requestDao;
+    private final DataVaultClient dataVaultClient;
 
     public GetMessageResponse getMessageDetails(String requestId, String cxId) {
         Map<String, String> previousMdc = new HashMap<>(IoConnectorMDCUtils.addToContext(MDCUtils.MDC_PN_CTX_REQUEST_ID, requestId));
@@ -54,25 +58,22 @@ public class GetMessageService {
     }
 
     private GetMessageResponse buildResponse(IOConnectorRequestEntity entity) {
-        GetMessageResponseDetails details = new GetMessageResponseDetails()
-                .subject(entity.getSubject())
-                .markdown(entity.getMarkdown());
+        MessagePayloadDto payload = dataVaultClient.getMessagePayload(entity.getMessageId());
 
-        List<IOConnectorRequestEntity.Attachment> sourceAttachments =
-                entity.getAttachments() != null ? entity.getAttachments() : new ArrayList<>();
+        GetMessageResponseDetails details = new GetMessageResponseDetails()
+                .subject(payload.getSubject())
+                .markdown(payload.getMarkdown());
 
         List<GetMessageResponseAttachmentsInner> attachments = new ArrayList<>();
-        for (IOConnectorRequestEntity.Attachment attachment : sourceAttachments) {
-            String name = StringUtils.hasText(attachment.getName())
-                    ? attachment.getName()
-                    : attachment.getFileKey();
-            GetMessageResponseAttachmentsInner item = new GetMessageResponseAttachmentsInner()
-                    .id(attachment.getId())
-                    .name(name)
-                    .contentType("application/pdf")
-                    .category("DOCUMENT")
-                    .url(attachment.getFileKey());
-            attachments.add(item);
+        if (payload.getAttachments() != null) {
+            for (MessagePayloadAttachmentDto att : payload.getAttachments()) {
+                String name = att.getName() != null ? att.getName() : att.getFileKey();
+                GetMessageResponseAttachmentsInner inner = new GetMessageResponseAttachmentsInner()
+                        .id(att.getId())
+                        .name(name)
+                        .url(att.getFileKey());
+                attachments.add(inner);
+            }
         }
 
         return new GetMessageResponse()

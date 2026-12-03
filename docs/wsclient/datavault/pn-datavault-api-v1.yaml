@@ -290,6 +290,33 @@ paths:
   ###                          GESTIONE DATI CONFIDENZIALI NOTIFICHE                          ###
   ###############################################################################################
 
+  '/datavault-private/v1/message-payload/{messageId}':
+    parameters:
+      - name: messageId
+        description: Identificativo del payload del messaggio
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getMessagePayload
+      summary: Recupera il payload del messaggio custodito su pn-data-vault
+      tags:
+        - Notifications
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePayloadDto'
+        '404':
+          description: Payload non trovato
+          content:
+            application/problem+json:
+              schema:
+                $ref: 'remote-refs.yaml#/components/schemas/Problem'
+
   '/datavault-private/v1/notifications/{iun}':
     parameters:
       - name: iun
@@ -715,6 +742,53 @@ components:
       type: array
       items:
         $ref: '#/components/schemas/ConfidentialTimelineElementDto'
+
+    MessagePayloadDto:
+      type: object
+      description: Payload del messaggio App IO custodito su pn-data-vault.
+      properties:
+        subject:
+          type: string
+          x-field-extra-annotation: "@lombok.ToString.Exclude"
+          description: Oggetto del messaggio.
+        markdown:
+          type: string
+          x-field-extra-annotation: "@lombok.ToString.Exclude"
+          description: Corpo del messaggio in formato Markdown.
+        attachments:
+          type: array
+          description: Lista degli allegati del messaggio.
+          items:
+            $ref: '#/components/schemas/MessagePayloadAttachmentDto'
+        sensitiveContent:
+          type: boolean
+          description: Indica se il messaggio contiene informazioni sensibili.
+        paymentData:
+          $ref: '#/components/schemas/MessagePayloadPaymentDataDto'
+
+    MessagePayloadAttachmentDto:
+      type: object
+      properties:
+        id:
+          type: string
+        fileKey:
+          type: string
+        name:
+          type: string
+
+    MessagePayloadPaymentDataDto:
+      type: object
+      properties:
+        amount:
+          type: integer
+        noticeCode:
+          type: string
+        creditorTaxId:
+          type: string
+        payee:
+          type: string
+        invalidAfterDueDate:
+          type: boolean
 
     ConfidentialTimelineElementDto:
       type: object

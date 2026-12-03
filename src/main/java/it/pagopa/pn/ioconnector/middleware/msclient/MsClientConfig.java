@@ -2,6 +2,7 @@ package it.pagopa.pn.ioconnector.middleware.msclient;
 
 import it.pagopa.pn.ioconnector.config.IoLegalSecrets;
 import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.NotificationsApi;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.RecipientsApi;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.delivery.v1.api.InternalOnlyApi;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.externalregistries.v1.api.PrivacyNoticeApi;
@@ -27,6 +28,15 @@ public class MsClientConfig {
             );
             apiClient.setBasePath(config.getDataVaultBaseUrl());
             return new RecipientsApi(apiClient);
+        }
+
+        @Bean
+        NotificationsApi notificationsApi(PnIoConnectorConfig config) {
+            var apiClient = new it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.ApiClient(
+                    initRestClient().build()
+            );
+            apiClient.setBasePath(config.getDataVaultBaseUrl());
+            return new NotificationsApi(apiClient);
         }
     }
 

@@ -9,9 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,10 +23,8 @@ import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.sqs.SqsClient;
 
 import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
-import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.Attachment;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageRequest;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageResponse;
-import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentData;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
@@ -75,27 +71,8 @@ public class MessageService {
                 .iun(request.getIun())
                 .recipientTaxId(request.getRecipientTaxId())
                 .senderServiceId(request.getSenderServiceId())
-                .subject(request.getSubject())
-                .markdown(request.getMarkdown())
-                .attachments(request.getAttachments() != null
-                    ? request.getAttachments().stream()
-                        .map(a -> MessageSendRequest.Attachment.builder()
-                            .id(a.getId())
-                            .fileKey(a.getFileKey())
-                            .name(a.getName())
-                            .build())
-                        .collect(Collectors.toList())
-                    : null)
-                .sensitiveContent(request.getSensitiveContent())
+                .messageId(request.getMessageId())
                 .dueDate(request.getDueDate())
-                .paymentData(
-                    request.getPaymentData() != null ?
-                    MessageSendRequest.PaymentData.builder().
-                        amount(request.getPaymentData().getAmount()).
-                        noticeCode(request.getPaymentData().getNoticeCode()).
-                        creditorTaxId(request.getPaymentData().getCreditorTaxId()).
-                        invalidAfterDueDate(request.getPaymentData().getInvalidAfterDueDate()).
-                        build() : null)
                 .pollingMaxDate(Instant.now().plus(pollingMaxMins, ChronoUnit.MINUTES))
                 .createdAt(Instant.now())
                 .build();
@@ -133,41 +110,10 @@ public class MessageService {
     }
 
     private boolean isSamePayload(String cxId, MessageRequest request, IOConnectorRequestEntity entity) {
-        return Objects.equals(cxId, entity.getXPagopaIoConCxId())
-            && Objects.equals(request.getIun(), entity.getIun())
-            && Objects.equals(request.getRecipientTaxId(), entity.getRecipientTaxId())
-            && Objects.equals(request.getSenderServiceId(), entity.getSenderServiceId())
-            && Objects.equals(request.getSubject(), entity.getSubject())
-            && Objects.equals(request.getMarkdown(), entity.getMarkdown())
-            && Objects.equals(request.getSensitiveContent(), entity.getSensitiveContent())
-            && isSameAttachments(request.getAttachments(), entity.getAttachments())
-            && isSamePaymentData(request.getPaymentData(), entity.getPaymentData());
-    }
-
-    private boolean isSameAttachments(List<Attachment> requestAttachments,
-                                       List<IOConnectorRequestEntity.Attachment> entityAttachments) {
-        if (requestAttachments == null && entityAttachments == null) return true;
-        if (requestAttachments == null || entityAttachments == null) return false;
-        if (requestAttachments.size() != entityAttachments.size()) return false;
-        for (int i = 0; i < requestAttachments.size(); i++) {
-            Attachment req = requestAttachments.get(i);
-            IOConnectorRequestEntity.Attachment ent = entityAttachments.get(i);
-            if (!Objects.equals(req.getId(), ent.getId())
-                    || !Objects.equals(req.getFileKey(), ent.getFileKey())
-                    || !Objects.equals(req.getName(), ent.getName())) {
-                return false;
-            }
+        if (!cxId.equals(entity.getXPagopaIoConCxId())) {
+            return false;
         }
-        return true;
-    }
-
-    private boolean isSamePaymentData(PaymentData requestPd, IOConnectorRequestEntity.PaymentData entityPd) {
-        if (requestPd == null && entityPd == null) return true;
-        if (requestPd == null || entityPd == null) return false;
-        return Objects.equals(requestPd.getAmount(), entityPd.getAmount())
-            && Objects.equals(requestPd.getNoticeCode(), entityPd.getNoticeCode())
-            && Objects.equals(requestPd.getCreditorTaxId(), entityPd.getCreditorTaxId())
-            && Objects.equals(requestPd.getInvalidAfterDueDate(), entityPd.getInvalidAfterDueDate());
+        return request.getMessageId().equals(entity.getMessageId());
     }
 
     private IOConnectorRequestEntity buildAcceptedEntity(String cxId, MessageSendRequest sqsMsg, MessageRequest request) {
@@ -177,35 +123,16 @@ public class MessageService {
                 .iun(sqsMsg.getIun())
                 .recipientTaxId(sqsMsg.getRecipientTaxId())
                 .senderServiceId(sqsMsg.getSenderServiceId())
-                .subject(sqsMsg.getSubject())
-                .markdown(sqsMsg.getMarkdown())
-                .sensitiveContent(sqsMsg.getSensitiveContent())
-                .paymentData(sqsMsg.getPaymentData() != null
-                        ? IOConnectorRequestEntity.PaymentData.builder()
-                        .amount(sqsMsg.getPaymentData().getAmount())
-                        .noticeCode(sqsMsg.getPaymentData().getNoticeCode())
-                        .creditorTaxId(sqsMsg.getPaymentData().getCreditorTaxId())
-                        .invalidAfterDueDate(sqsMsg.getPaymentData().getInvalidAfterDueDate())
-                        .build()
-                        : null)
-                .attachments(sqsMsg.getAttachments() != null
-                    ? sqsMsg.getAttachments().stream()
-                        .map(a -> IOConnectorRequestEntity.Attachment.builder()
-                            .id(a.getId())
-                            .fileKey(a.getFileKey())
-                            .name(a.getName())
-                            .build())
-                        .collect(Collectors.toList())
-                    : null)
-                .status(EventType.ACCEPTED.name())
-                .pollingMaxDate(sqsMsg.getPollingMaxDate().toString())
+                .messageId(request.getMessageId())
                 .eventList(List.of(
                         IOConnectorRequestEntity.Event.builder()
                                 .eventDate(Instant.now().toString())
                                 .status(EventType.ACCEPTED.name())
                                 .build()
                 ))
-                .createdAt(Instant.now().toString())
+                .status(EventType.ACCEPTED.name())
+                .pollingMaxDate(sqsMsg.getPollingMaxDate() != null ? sqsMsg.getPollingMaxDate().toString() : null)
+                .createdAt(sqsMsg.getCreatedAt() != null ? sqsMsg.getCreatedAt().toString() : null)
                 .build();
     }
 }

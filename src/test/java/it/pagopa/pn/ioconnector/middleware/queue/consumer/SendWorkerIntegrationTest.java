@@ -13,6 +13,8 @@ import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProf
 import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.eventbridge.EventBridgeProducer;
 import it.pagopa.pn.ioconnector.service.io.IOService;
@@ -90,6 +92,9 @@ class SendWorkerIntegrationTest {
     private DataVaultService dataVaultService;
 
     @MockitoBean
+    private DataVaultClient dataVaultClient;
+
+    @MockitoBean
     private EventBridgeProducer eventBridgeProducer;
 
     private final Acknowledgement acknowledgement = mock(Acknowledgement.class);
@@ -104,6 +109,7 @@ class SendWorkerIntegrationTest {
         pollingQueueUrl = sqsClient.getQueueUrl(r -> r.queueName(config.getSqsPollingQueueName())).queueUrl();
         sqsClient.purgeQueue(r -> r.queueUrl(pollingQueueUrl));
         when(dataVaultService.deanonymize(anyString())).thenAnswer(i -> i.getArgument(0));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
     }
 
     @Test
@@ -366,7 +372,6 @@ class SendWorkerIntegrationTest {
         Optional<IOConnectorRequestEntity> updated = dao.findById("INT-LOG-001");
         assertThat(updated).isPresent();
         assertThat(updated.get().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
-        assertThat(updated.get().getMarkdown()).isEqualTo(markdownMarker);
         assertThat(output.getAll())
                 .contains("Putting data in DynamoDb table", "Update data in DynamoDb table")
                 .doesNotContain(subjectMarker, markdownMarker);
@@ -517,6 +522,7 @@ class SendWorkerIntegrationTest {
                 .iun("IUN-INT-001")
                 .recipientTaxId("RSSMRA80A01H501U")
                 .senderServiceId("SVC-INT-001")
+                .messageId("MSG-INT-001")
                 .subject(subject)
                 .markdown(markdown)
                 .pollingMaxDate(Instant.now().plusSeconds(3600))
@@ -533,8 +539,7 @@ class SendWorkerIntegrationTest {
                 .iun("IUN-INT-001")
                 .xPagopaIoConCxId("pn-delivery-push")
                 .senderServiceId("SVC-INT-001")
-                .subject(subject)
-                .markdown(markdown)
+                .messageId("MSG-INT-001")
                 .status("ACCEPTED")
                 .retryStep(retryStep)
                 .createdAt(Instant.now().toString())

@@ -16,6 +16,9 @@ import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
 import it.pagopa.pn.ioconnector.model.OutcomePollingRequest;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProfile;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadPaymentDataDto;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.io.IOService;
 import org.junit.jupiter.api.Test;
@@ -67,6 +70,7 @@ class SendWorkerTest {
 
     @Mock private IOService ioService;
     @Mock private DataVaultService dataVaultService;
+    @Mock private DataVaultClient dataVaultClient;
     @Mock private IOConnectorRequestDao dao;
     @Mock private EventBridgeProducer eventBridgeProducer;
     @Mock private SqsClient sqsClient;
@@ -113,6 +117,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-001");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -153,6 +158,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new RuntimeException("IO 500"));
 
@@ -180,6 +186,9 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto()
+                .paymentData(new MessagePayloadPaymentDataDto()
+                        .amount(100).noticeCode("302000000000000000").creditorTaxId("77777777777")));
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-002");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -213,6 +222,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Too Many Requests", 429));
 
@@ -254,6 +264,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Service Unavailable", 503));
 
@@ -291,6 +302,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Bad Gateway", 502));
 
@@ -329,6 +341,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Not Found", 404));
 
@@ -609,6 +622,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-001");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -725,6 +739,9 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto()
+                .paymentData(new MessagePayloadPaymentDataDto()
+                        .amount(100).noticeCode("302000000000000000").creditorTaxId("77777777777")));
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Bad Request", 400));
 
@@ -751,6 +768,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Internal Server Error", 500));
 
@@ -826,6 +844,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenAnswer(sendMessageAnswer);
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -843,6 +862,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Error in call url=https://api.io.pagopa.it/api/v1/messages"
                         + " method=POST statusCode=404 and body=<html>Not Found</html>", 404));
@@ -920,6 +940,7 @@ class SendWorkerTest {
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenThrow(new RuntimeException("IO 500"));
 
         assertThatThrownBy(() -> sendWorker.process(message, acknowledgement))
@@ -998,6 +1019,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Too Many Requests", 429));
         when(dao.findById(request.getRequestId())).thenReturn(Optional.of(
@@ -1116,6 +1138,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenThrow(realisticIoException(502));
         when(dao.findById(request.getRequestId())).thenReturn(Optional.of(
                 IOConnectorRequestEntity.builder().requestId(request.getRequestId()).retryStep(null).build()));
@@ -1138,6 +1161,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new IllegalStateException("unexpected failure for " + REAL_TAX_ID));
         Message<MessageSendRequest> message = buildMessageWithTrace(request);

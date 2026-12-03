@@ -25,8 +25,7 @@ class IOConnectorRequestDaoTest {
                 .iun("IUN-001")
                 .xPagopaIoConCxId("pn-delivery-push")
                 .senderServiceId("SVC-001")
-                .subject("Test subject")
-                .markdown("Test body")
+                .messageId("MSG-001")
                 .status("ACCEPTED")
                 .createdAt(Instant.now().toString())
                 .updatedAt(Instant.now().toString())
@@ -143,7 +142,7 @@ class IOConnectorRequestDaoTest {
         assertThat(fromDb).isPresent();
         assertThat(fromDb.get().getStatus()).isEqualTo("SENDER_NOT_ALLOWED");
         assertThat(fromDb.get().getIun()).isEqualTo("IUN-001");
-        assertThat(fromDb.get().getSubject()).isEqualTo("Test subject");
+        assertThat(fromDb.get().getMessageId()).isEqualTo("MSG-001");
         assertThat(fromDb.get().getSenderServiceId()).isEqualTo("SVC-001");
         assertThat(fromDb.get().getIoMessageId()).isNull();
     }

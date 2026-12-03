@@ -354,8 +354,7 @@ components:
         - requestId
         - recipientTaxId
         - senderServiceId
-        - subject
-        - markdown
+        - messageId
       properties:
         requestId:
           type: string
@@ -373,37 +372,15 @@ components:
           type: string
           description: Id del servizio per il quale si invia una notifica.
           example: "000000000"
-        subject:
+        messageId:
           type: string
-          description: Oggetto del messaggio (max 120 caratteri).
-          maxLength: 120
-          x-field-extra-annotation: "@lombok.ToString.Exclude" # NO EXTERNAL
-          format: password # NO EXTERNAL
-        markdown:
-          type: string
-          description: >
-            Corpo del messaggio in formato Markdown. Puo contenere sezioni
-            in lingue diverse concatenate nel medesimo campo.
-          x-field-extra-annotation: "@lombok.ToString.Exclude" # NO EXTERNAL
-          format: password # NO EXTERNAL
-        attachments:
-          type: array
-          items:
-            $ref: '#/components/schemas/Attachment'
-          description: Lista dei documenti allegati al messaggio.
-          nullable: true
-        sensitiveContent:
-          type: boolean
-          description: Indica se il messaggio contiene informazioni o dati sensibili.
-          example: false
-          nullable: true
+          description: Identificativo del payload del messaggio custodito su pn-data-vault.
+          example: "MSG-20260408-ABC123"
         dueDate:
           type: string
           format: UTCISODateFromString
           description: Permette di associare al messaggio un promemoria. Il formato data deve essere ISO-8601 e fuso orario UTC
           example: 2022-09-30T22:00:00Z
-        paymentData:
-          $ref: '#/components/schemas/PaymentData'
         pollingMaxMins:
           type: integer
           description: >

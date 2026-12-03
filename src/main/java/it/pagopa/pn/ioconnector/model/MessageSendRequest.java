@@ -21,6 +21,7 @@ public class MessageSendRequest {
     @ToString.Exclude
     private String recipientTaxId;
     private String senderServiceId;
+    private String messageId;
     @ToString.Exclude
     private String subject;
     @ToString.Exclude

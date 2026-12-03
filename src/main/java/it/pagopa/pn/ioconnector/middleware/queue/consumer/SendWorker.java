@@ -11,8 +11,12 @@ import it.pagopa.pn.commons.exceptions.PnRuntimeException;
 import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
 import it.pagopa.pn.ioconnector.exceptions.PnDataVaultException;
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetProfileException;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadAttachmentDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadPaymentDataDto;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.service.eventbridge.EventBridgeProducer;
 import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
@@ -40,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static it.pagopa.pn.commons.exceptions.PnExceptionsCodes.ERROR_CODE_PN_GENERIC_ERROR;
 import static it.pagopa.pn.ioconnector.utils.LogUtils.CHECK_ATTACHMENTS;
@@ -55,6 +60,7 @@ public class SendWorker {
 
     private final IOService ioService;
     private final DataVaultService dataVaultService;
+    private final DataVaultClient dataVaultClient;
     private final IOConnectorRequestDao dao;
     private final EventBridgeProducer eventBridgeProducer;
     private final SqsClient sqsClient;
@@ -113,6 +119,12 @@ public class SendWorker {
             log.logCheckingOutcome(CHECK_SENDER_ALLOWED, true);
             MessageSendRequest requestToSend = message.getPayload();
             requestToSend.setRecipientTaxId(taxId);
+            MessagePayloadDto payload = dataVaultClient.getMessagePayload(request.getMessageId());
+            requestToSend.setSubject(payload.getSubject());
+            requestToSend.setMarkdown(payload.getMarkdown());
+            requestToSend.setSensitiveContent(payload.getSensitiveContent());
+            requestToSend.setAttachments(mapAttachments(payload.getAttachments()));
+            requestToSend.setPaymentData(mapPaymentData(payload.getPaymentData()));
             ioMessageId = ioService.sendMessage(requestToSend, apiKey);
         } catch (PnHttpResponseException | PnDataVaultException | PnIoGetProfileException ex) {
             int statusCode = resolveStatusCode(ex);
@@ -348,5 +360,26 @@ public class SendWorker {
                     .build();
             eventBridgeProducer.publish(outcomeEvent);
         }
+    }
+
+    private List<MessageSendRequest.Attachment> mapAttachments(List<MessagePayloadAttachmentDto> attachments) {
+        if (attachments == null) return null;
+        return attachments.stream()
+                .map(a -> MessageSendRequest.Attachment.builder()
+                        .id(a.getId())
+                        .fileKey(a.getFileKey())
+                        .name(a.getName())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    private MessageSendRequest.PaymentData mapPaymentData(MessagePayloadPaymentDataDto paymentData) {
+        if (paymentData == null) return null;
+        return MessageSendRequest.PaymentData.builder()
+                .amount(paymentData.getAmount())
+                .noticeCode(paymentData.getNoticeCode())
+                .creditorTaxId(paymentData.getCreditorTaxId())
+                .invalidAfterDueDate(paymentData.getInvalidAfterDueDate())
+                .build();
     }
 }

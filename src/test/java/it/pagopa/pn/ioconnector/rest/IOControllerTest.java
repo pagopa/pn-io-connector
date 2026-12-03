@@ -239,8 +239,7 @@ class IOControllerTest {
                 .iun("ABCD-EFGH-1234-5678-X")
                 .recipientTaxId("ANON123456789")
                 .senderServiceId("000000000")
-                .subject("Notifica di test")
-                .markdown("Hai ricevuto una notifica di test.");
+                .messageId("MSG-TEST-001");
     }
 
     private GetProfileRequest buildProfileRequest() {

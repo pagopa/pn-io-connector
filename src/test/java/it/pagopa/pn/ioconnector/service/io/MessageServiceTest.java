@@ -2,7 +2,6 @@ package it.pagopa.pn.ioconnector.service.io;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
-import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.Attachment;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageRequest;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageResponse;
 import it.pagopa.pn.commons.exceptions.PnRuntimeException;
@@ -19,11 +18,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.GetQueueUrlResponse;
 
-import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentData;
-
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Optional;
 
 import it.pagopa.pn.commons.utils.MDCUtils;
@@ -76,15 +72,14 @@ class MessageServiceTest {
     }
 
     @Test
-    void handleSendRequest_duplicateWithSamePayload_returns204() {
+    void handleSendRequest_duplicateWithSameMessageId_returns204() {
         IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
                 .requestId("REQ-001")
                 .xPagopaIoConCxId("pn-delivery-push")
                 .iun("IUN-001")
                 .recipientTaxId("ANON-TAX")
                 .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
+                .messageId("MSG-001")
                 .status("ACCEPTED")
                 .build();
         when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
@@ -95,15 +90,14 @@ class MessageServiceTest {
     }
 
     @Test
-    void handleSendRequest_duplicateWithDifferentSubject_throws409() {
+    void handleSendRequest_duplicateWithDifferentMessageId_throws409() {
         IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
                 .requestId("REQ-001")
                 .xPagopaIoConCxId("pn-delivery-push")
                 .iun("IUN-001")
                 .recipientTaxId("ANON-TAX")
                 .senderServiceId("SVC-001")
-                .subject("Different Subject")
-                .markdown("body")
+                .messageId("MSG-DIFFERENT")
                 .status("ACCEPTED")
                 .build();
         when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
@@ -121,8 +115,7 @@ class MessageServiceTest {
                 .iun("IUN-001")
                 .recipientTaxId("ANON-TAX")
                 .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
+                .messageId("MSG-001")
                 .status("ACCEPTED")
                 .build();
         when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
@@ -133,162 +126,36 @@ class MessageServiceTest {
     }
 
     @Test
-    void handleSendRequest_duplicateWithDifferentAttachments_throws409() {
-        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
-                .requestId("REQ-001")
-                .xPagopaIoConCxId("pn-delivery-push")
-                .iun("IUN-001")
-                .recipientTaxId("ANON-TAX")
-                .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder().fileKey("key1").build(),
-                        IOConnectorRequestEntity.Attachment.builder().fileKey("key-OTHER").build()))
-                .status("ACCEPTED")
-                .build();
-        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
-
-        MessageRequest request = buildRequest()
-                .attachments(List.of(
-                        new Attachment().fileKey("key1"),
-                        new Attachment().fileKey("key2")));
-
-        assertThatThrownBy(() -> messageService.handleSendRequest("pn-delivery-push", request))
-                .isInstanceOf(PnRuntimeException.class)
-                .satisfies(ex -> assertThat(((PnRuntimeException) ex).getStatus()).isEqualTo(409));
-    }
-
-    @Test
-    void handleSendRequest_duplicateWithSameAttachments_returns204() {
-        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
-                .requestId("REQ-001")
-                .xPagopaIoConCxId("pn-delivery-push")
-                .iun("IUN-001")
-                .recipientTaxId("ANON-TAX")
-                .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder().fileKey("key1").build(),
-                        IOConnectorRequestEntity.Attachment.builder().fileKey("key2").build()))
-                .status("ACCEPTED")
-                .build();
-        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
-
-        MessageRequest request = buildRequest()
-                .attachments(List.of(
-                        new Attachment().fileKey("key1"),
-                        new Attachment().fileKey("key2")));
-
-        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isEmpty();
-    }
-
-    @Test
-    void handleSendRequest_mapsAttachmentNameToSqsAndEntity() throws Exception {
-        MessageRequest request = buildRequest()
-                .attachments(List.of(
-                        new Attachment().id("att-1").fileKey("key1.pdf").name("documento.pdf")));
+    void handleSendRequest_setsMessageIdInSqsMessage() throws Exception {
+        MessageRequest request = buildRequest();
 
         messageService.handleSendRequest("pn-delivery-push", request);
 
         ArgumentCaptor<MessageSendRequest> sqsMsgCaptor = ArgumentCaptor.forClass(MessageSendRequest.class);
         verify(objectMapper).writeValueAsString(sqsMsgCaptor.capture());
-        assertThat(sqsMsgCaptor.getValue().getAttachments()).hasSize(1);
-        assertThat(sqsMsgCaptor.getValue().getAttachments().get(0).getName()).isEqualTo("documento.pdf");
+        assertThat(sqsMsgCaptor.getValue().getMessageId()).isEqualTo("MSG-001");
+    }
+
+    @Test
+    void handleSendRequest_setsMessageIdInEntity() throws Exception {
+        MessageRequest request = buildRequest();
+
+        messageService.handleSendRequest("pn-delivery-push", request);
 
         ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
         verify(requestDao).save(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getAttachments()).hasSize(1);
-        assertThat(entityCaptor.getValue().getAttachments().get(0).getName()).isEqualTo("documento.pdf");
+        assertThat(entityCaptor.getValue().getMessageId()).isEqualTo("MSG-001");
     }
 
     @Test
-    void handleSendRequest_duplicateWithDifferentAttachmentName_throws409() {
-        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
-                .requestId("REQ-001")
-                .xPagopaIoConCxId("pn-delivery-push")
-                .iun("IUN-001")
-                .recipientTaxId("ANON-TAX")
-                .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder().id("att-1").fileKey("key1").name("nome-A.pdf").build()))
-                .status("ACCEPTED")
-                .build();
-        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
+    void handleSendRequest_entityHasNoSubjectNorMarkdown() throws Exception {
+        messageService.handleSendRequest("pn-delivery-push", buildRequest());
 
-        MessageRequest request = buildRequest()
-                .attachments(List.of(
-                        new Attachment().id("att-1").fileKey("key1").name("nome-B.pdf")));
-
-        assertThatThrownBy(() -> messageService.handleSendRequest("pn-delivery-push", request))
-                .isInstanceOf(PnRuntimeException.class)
-                .satisfies(ex -> assertThat(((PnRuntimeException) ex).getStatus()).isEqualTo(409));
-    }
-
-
-    @Test
-    void handleSendRequest_duplicateWithDifferentInvalidAfterDueDate_throws409() {
-        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
-                .requestId("REQ-001")
-                .xPagopaIoConCxId("pn-delivery-push")
-                .iun("IUN-001")
-                .recipientTaxId("ANON-TAX")
-                .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
-                .paymentData(IOConnectorRequestEntity.PaymentData.builder()
-                        .amount(100)
-                        .noticeCode("302000100000019421")
-                        .creditorTaxId("77777777777")
-                        .invalidAfterDueDate(false)
-                        .build())
-                .status("ACCEPTED")
-                .build();
-        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
-
-        MessageRequest request = buildRequest()
-                .paymentData(new PaymentData()
-                        .amount(100)
-                        .noticeCode("302000100000019421")
-                        .creditorTaxId("77777777777")
-                        .invalidAfterDueDate(true));   // diverso
-
-        assertThatThrownBy(() -> messageService.handleSendRequest("pn-delivery-push", request))
-                .isInstanceOf(PnRuntimeException.class)
-                .satisfies(ex -> assertThat(((PnRuntimeException) ex).getStatus()).isEqualTo(409));
-    }
-
-    @Test
-    void handleSendRequest_duplicateWithSameInvalidAfterDueDate_returns204() {
-        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
-                .requestId("REQ-001")
-                .xPagopaIoConCxId("pn-delivery-push")
-                .iun("IUN-001")
-                .recipientTaxId("ANON-TAX")
-                .senderServiceId("SVC-001")
-                .subject("Test")
-                .markdown("body")
-                .paymentData(IOConnectorRequestEntity.PaymentData.builder()
-                        .amount(100)
-                        .noticeCode("302000100000019421")
-                        .creditorTaxId("77777777777")
-                        .invalidAfterDueDate(true)
-                        .build())
-                .status("ACCEPTED")
-                .build();
-        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
-
-        MessageRequest request = buildRequest()
-                .paymentData(new PaymentData()
-                        .amount(100)
-                        .noticeCode("302000100000019421")
-                        .creditorTaxId("77777777777")
-                        .invalidAfterDueDate(true));
-
-        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isEmpty();
+        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
+        verify(requestDao).save(entityCaptor.capture());
+        IOConnectorRequestEntity saved = entityCaptor.getValue();
+        assertThat(saved).hasNoNullFieldsOrPropertiesExcept(
+                "ioMessageId", "iun", "updatedAt", "ttl", "retryStep", "lastRetryTimestamp");
     }
 
     @Test
@@ -323,8 +190,7 @@ class MessageServiceTest {
             .iun("IUN-001")
             .recipientTaxId("ANON-TAX")
             .senderServiceId("SVC-001")
-            .subject("Test")
-            .markdown("body");
+            .messageId("MSG-001");
     }
 
     @AfterEach
@@ -370,8 +236,7 @@ class MessageServiceTest {
                 .iun("IUN-001")
                 .recipientTaxId("ANON-TAX")
                 .senderServiceId("SVC-001")
-                .subject("Different Subject")
-                .markdown("body")
+                .messageId("MSG-DIFFERENT")
                 .status("ACCEPTED")
                 .build();
         when(requestDao.findByIdConsistentRead(any()))

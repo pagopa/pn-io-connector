@@ -1,9 +1,12 @@
 package it.pagopa.pn.ioconnector.service.io;
 
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetMessageNotFoundException;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadAttachmentDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponse;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -25,9 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,6 +36,9 @@ class GetMessageServiceTest {
 
     @Mock
     private IOConnectorRequestDao requestDao;
+
+    @Mock
+    private DataVaultClient dataVaultClient;
 
     @InjectMocks
     private GetMessageService getMessageService;
@@ -44,18 +48,20 @@ class GetMessageServiceTest {
         IOConnectorRequestEntity entity = IOConnectorRequestEntity.builder()
                 .requestId("REQ-001")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto notifica")
-                .markdown("Testo notifica")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder()
-                                .id("att-1")
-                                .fileKey("safestorage://doc-key-1.pdf")
-                                .name("allegato1.pdf")
-                                .build()
-                ))
+                .messageId("MSG-001")
                 .build();
 
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto notifica");
+        payload.setMarkdown("Testo notifica");
+        MessagePayloadAttachmentDto att = new MessagePayloadAttachmentDto();
+        att.setId("att-1");
+        att.setFileKey("safestorage://doc-key-1.pdf");
+        att.setName("allegato1.pdf");
+        payload.setAttachments(List.of(att));
+
         when(requestDao.findById("REQ-001")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-001")).thenReturn(payload);
 
         GetMessageResponse response = getMessageService.getMessageDetails("REQ-001", "FISCALCODE12345X");
 
@@ -75,18 +81,22 @@ class GetMessageServiceTest {
         IOConnectorRequestEntity entity = IOConnectorRequestEntity.builder()
                 .requestId("REQ-002")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
-                .attachments(null)
+                .messageId("MSG-002")
                 .build();
 
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+        payload.setAttachments(null);
+
         when(requestDao.findById("REQ-002")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-002")).thenReturn(payload);
 
         GetMessageResponse response = getMessageService.getMessageDetails("REQ-002", "FISCALCODE12345X");
 
         assertNotNull(response);
         assertNotNull(response.getAttachments());
-        assertTrue(response.getAttachments().isEmpty());
+        assertThat(response.getAttachments()).isEmpty();
     }
 
     @Test
@@ -94,18 +104,20 @@ class GetMessageServiceTest {
         IOConnectorRequestEntity entity = IOConnectorRequestEntity.builder()
                 .requestId("REQ-003")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder()
-                                .id("att-2")
-                                .fileKey("safestorage://doc-key-2.pdf")
-                                .name(null)
-                                .build()
-                ))
+                .messageId("MSG-003")
                 .build();
 
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+        MessagePayloadAttachmentDto att = new MessagePayloadAttachmentDto();
+        att.setId("att-2");
+        att.setFileKey("safestorage://doc-key-2.pdf");
+        att.setName(null);
+        payload.setAttachments(List.of(att));
+
         when(requestDao.findById("REQ-003")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-003")).thenReturn(payload);
 
         GetMessageResponse response = getMessageService.getMessageDetails("REQ-003", "FISCALCODE12345X");
 
@@ -119,25 +131,27 @@ class GetMessageServiceTest {
         IOConnectorRequestEntity entity = IOConnectorRequestEntity.builder()
                 .requestId("REQ-005")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
-                .attachments(List.of(
-                        IOConnectorRequestEntity.Attachment.builder()
-                                .id("att-3")
-                                .fileKey(null)
-                                .name("nome-allegato.pdf")
-                                .build()
-                ))
+                .messageId("MSG-005")
                 .build();
 
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+        MessagePayloadAttachmentDto att = new MessagePayloadAttachmentDto();
+        att.setId("att-3");
+        att.setFileKey(null);
+        att.setName("nome-allegato.pdf");
+        payload.setAttachments(List.of(att));
+
         when(requestDao.findById("REQ-005")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-005")).thenReturn(payload);
 
         GetMessageResponse response = getMessageService.getMessageDetails("REQ-005", "FISCALCODE12345X");
 
         assertNotNull(response);
         assertEquals(1, response.getAttachments().size());
         assertNotNull(response.getAttachments().get(0).getName());
-        assertNull(response.getAttachments().get(0).getUrl());
+        assertThat(response.getAttachments().get(0).getUrl()).isNull();
     }
 
     @Test
@@ -145,8 +159,7 @@ class GetMessageServiceTest {
         IOConnectorRequestEntity entity = IOConnectorRequestEntity.builder()
                 .requestId("REQ-004")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
+                .messageId("MSG-004")
                 .build();
 
         when(requestDao.findById("REQ-004")).thenReturn(Optional.of(entity));
@@ -174,12 +187,17 @@ class GetMessageServiceTest {
                 .requestId("REQ-001")
                 .iun("IUN-001")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
+                .messageId("MSG-001")
                 .build();
+
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+
         AtomicReference<Map<String, String>> atEntry = new AtomicReference<>();
         when(requestDao.findById("REQ-001"))
                 .thenAnswer(MdcTestSupport.capturingInto(atEntry, Optional.of(entity)));
+        when(dataVaultClient.getMessagePayload("MSG-001")).thenReturn(payload);
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(GetMessageService.class)) {
             getMessageService.getMessageDetails("REQ-001", "FISCALCODE12345X");
@@ -214,10 +232,15 @@ class GetMessageServiceTest {
                 .requestId("REQ-001")
                 .iun("IUN-001")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
+                .messageId("MSG-001")
                 .build();
+
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+
         when(requestDao.findById("REQ-001")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-001")).thenReturn(payload);
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(GetMessageService.class)) {
             getMessageService.getMessageDetails("REQ-001", "FISCALCODE12345X");
@@ -235,10 +258,15 @@ class GetMessageServiceTest {
                 .requestId("REQ-001")
                 .iun("IUN-001")
                 .recipientTaxId("FISCALCODE12345X")
-                .subject("Oggetto")
-                .markdown("Testo")
+                .messageId("MSG-001")
                 .build();
+
+        MessagePayloadDto payload = new MessagePayloadDto();
+        payload.setSubject("Oggetto");
+        payload.setMarkdown("Testo");
+
         when(requestDao.findById("REQ-001")).thenReturn(Optional.of(entity));
+        when(dataVaultClient.getMessagePayload("MSG-001")).thenReturn(payload);
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(GetMessageService.class)) {
             getMessageService.getMessageDetails("REQ-001", "FISCALCODE12345X");

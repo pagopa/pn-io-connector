@@ -72,17 +72,15 @@ class GeneratedDtoToStringTest {
     }
 
     @Test
-    void messageRequest_toString_excludesSubjectAndMarkdown() {
+    void messageRequest_toString_containsRequestIdAndMessageId() {
         MessageRequest dto = new MessageRequest()
                 .requestId("REQ-001")
                 .recipientTaxId("ANON-TAX")
                 .senderServiceId("SVC-001")
-                .subject("Sensitive subject")
-                .markdown("Sensitive markdown body");
+                .messageId("MSG-001");
 
         assertThat(dto.toString())
-                .doesNotContain("Sensitive subject")
-                .doesNotContain("Sensitive markdown body")
-                .contains("REQ-001");
+                .contains("REQ-001")
+                .contains("MSG-001");
     }
 }
