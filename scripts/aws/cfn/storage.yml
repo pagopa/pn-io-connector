@@ -121,6 +121,20 @@ Resources:
         AlarmSNSTopicName: !Ref AlarmSNSTopicName
         VisibilityTimeout: 60
 
+  PnIoConnectorWebhookEventsQueueStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TemplateURL: !Sub '${TemplateBucketBaseUrl}/fragments/sqs-queue.yaml'
+      Parameters:
+        QueueName: !Sub '${ProjectName}-io-connector-webhook-events-queue'
+        HasDLQ: 'true'
+        MessageRetentionPeriod: 1209600
+        QueueHasAlarm: 'false'
+        AlarmSNSTopicName: !Ref AlarmSNSTopicName
+        VisibilityTimeout: 60
+
   # ── Log Group ──────────────────────────────────────────────────────────────
 
   PnIoConnectorLogGroup:
@@ -169,6 +183,14 @@ Outputs:
   PnIoConnectorPollingQueueArn:
     Value: !GetAtt PnIoConnectorPollingQueueStack.Outputs.QueueARN
     Description: pn-io-connector-polling-queue ARN
+
+  PnIoConnectorWebhookEventsQueueName:
+    Value: !GetAtt PnIoConnectorWebhookEventsQueueStack.Outputs.QueueName
+    Description: pn-io-connector-webhook-events-queue name
+
+  PnIoConnectorWebhookEventsQueueArn:
+    Value: !GetAtt PnIoConnectorWebhookEventsQueueStack.Outputs.QueueARN
+    Description: pn-io-connector-webhook-events-queue ARN
 
   # Log Group
   EcsLogGroup:

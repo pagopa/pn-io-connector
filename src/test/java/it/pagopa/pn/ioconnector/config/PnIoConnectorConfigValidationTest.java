@@ -24,6 +24,7 @@ class PnIoConnectorConfigValidationTest {
         validator = Validation.buildDefaultValidatorFactory().getValidator();
         config = new PnIoConnectorConfig();
         config.setSqsSendQueueName("queue");
+        config.setSqsWebhookEventsQueueName("webhook-queue");
         config.setUserAttributesBaseUrl("http://user-attributes.test");
     }
 
@@ -46,5 +47,14 @@ class PnIoConnectorConfigValidationTest {
         config.setUserAttributesBaseUrl(value);
 
         assertThat(violatedProperties()).containsExactly("userAttributesBaseUrl");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   "})
+    void validate_blankWebhookEventsQueueName_isViolation(String value) {
+        config.setSqsWebhookEventsQueueName(value);
+
+        assertThat(violatedProperties()).containsExactly("sqsWebhookEventsQueueName");
     }
 }

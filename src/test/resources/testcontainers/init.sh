@@ -15,11 +15,13 @@ DYNAMODB_TABLES=(
 )
 SECRETS_NAME="Pn-IO-Connector-Secrets"
 LEGAL_SECRETS_NAME="Pn-IO-Connector-Legal-Secrets"
+WEBHOOK_SECRETS_NAME="Pn-IO-Connector-Webhook-Secrets"
 SERVICE_CONFIGURATIONS_PARAM="IoConnectorServiceConfiguration"
 
 SQS_QUEUES=(
   "pn-io-connector-send-queue"
   "pn-io-connector-polling-queue"
+  "pn-io-connector-webhook-events-queue"
 )
 SQS_FIFO_QUEUES=(
   "local-delivery-push-inputs.fifo"
@@ -151,6 +153,7 @@ initialize_secrets() {
   log "Initializing Secrets Manager"
   create_secret "$SECRETS_NAME" '{"io-api-key":"test-api-key"}' || return 1
   create_secret "$LEGAL_SECRETS_NAME" '{"IoApiKey":"test-legal-api-key","IoActApiKey":"test-optin-api-key","IoWhiteList":"SPNDNL80R13C555X"}' || return 1
+  create_secret "$WEBHOOK_SECRETS_NAME" '{"SVC-WEBHOOK-ACTIVE":["whsec_AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="],"SVC-WEBHOOK-INACTIVE":["whsec_AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="]}' || return 1
 }
 
 create_parameter() {
@@ -180,7 +183,9 @@ initialize_ssm() {
     "SVC-INT-001":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910"},
     "SVC-IDEM-001":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910"},
     "SVC-CONF-001":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910"},
-    "000000000":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910"}
+    "000000000":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910"},
+    "SVC-WEBHOOK-ACTIVE":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910","webhookEnabled":true},
+    "SVC-WEBHOOK-INACTIVE":{"configurationId":"01KTNGX3FQV0R3RG8SH1XE3GXS","organizationFiscalCode":"12345678910","webhookEnabled":false}
   }' || return 1
 }
 

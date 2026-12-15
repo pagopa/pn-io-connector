@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
+import it.pagopa.pn.commons.log.PnLogger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
@@ -49,6 +50,23 @@ public class LogEventCaptor implements AutoCloseable {
     public boolean hasEvent(Level level, String... fragments) {
         return appender.list.stream()
                 .anyMatch(e -> e.getLevel() == level && containsAll(e.getFormattedMessage(), fragments));
+    }
+
+    public boolean hasFatalEvent(String... fragments) {
+        return appender.list.stream()
+                .anyMatch(e -> e.getLevel() == Level.ERROR
+                        && e.getMarkerList() != null
+                        && e.getMarkerList().stream().anyMatch(m -> PnLogger.ALARM_LOG.equals(m.getName()))
+                        && containsAll(e.getFormattedMessage(), fragments));
+    }
+
+    public long countFatalEvents(String fragment) {
+        return appender.list.stream()
+                .filter(e -> e.getLevel() == Level.ERROR
+                        && e.getMarkerList() != null
+                        && e.getMarkerList().stream().anyMatch(m -> PnLogger.ALARM_LOG.equals(m.getName()))
+                        && e.getFormattedMessage().contains(fragment))
+                .count();
     }
 
     public long countEvents(Level level, String fragment) {

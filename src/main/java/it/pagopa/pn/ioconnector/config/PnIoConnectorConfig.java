@@ -8,6 +8,8 @@ import jakarta.validation.constraints.NotBlank;
 import it.pagopa.pn.commons.exceptions.PnInternalException;
 import it.pagopa.pn.ioconnector.exceptions.PnIoConnectorExceptionCodes;
 import it.pagopa.pn.ioconnector.middleware.queue.producer.SqsIOSentMessageProducer;
+import it.pagopa.pn.ioconnector.middleware.queue.producer.SqsIoWebhookEventProducer;
+import it.pagopa.pn.ioconnector.service.webhook.IoWebhookSignatureVerifier;
 import lombok.CustomLog;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -21,9 +23,8 @@ import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueReques
 import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueResponse;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.ssm.SsmClient;
-import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
-import software.amazon.awssdk.services.ssm.model.GetParameterResponse;
 
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,9 +47,12 @@ public class PnIoConnectorConfig {
     @NotBlank
     private String sqsSendQueueName;
     private String sqsPollingQueueName;
+    @NotBlank
+    private String sqsWebhookEventsQueueName;
     private String eventBridgeBusName;
     private String secretsName;
     private String legalSecretsName;
+    private String webhookSecretsName;
     private String serviceConfigurationsParameterName;
     private List<Integer> sendRetryPolicy;
     private int pollingIntervalMins;
@@ -132,21 +136,25 @@ public class PnIoConnectorConfig {
     }
 
     @Bean
-    public IoServiceConfigurationResolver ioServiceConfigurationResolver(SsmClient ssmClient, ObjectMapper objectMapper) {
-        Map<String, IoServiceConfiguration> serviceConfigurations;
-        GetParameterRequest getParameterRequest = GetParameterRequest.builder().name(serviceConfigurationsParameterName).build();
-        try {
-            GetParameterResponse getParameterResponse = ssmClient.getParameter(getParameterRequest);
-            serviceConfigurations = objectMapper.readValue(
-                getParameterResponse.parameter().value(),
-                new TypeReference<>() {}
-            );
-        } catch (Exception e) {
-            throw new PnInternalException("Failed to retrieve value from Parameter Store: " + serviceConfigurationsParameterName,
-                    PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PARAMETERSTORE_ERROR, e);
-        }
-        IoServiceConfigurationResolver resolver = new IoServiceConfigurationResolver(serviceConfigurations);
-        log.info("Loaded IO service configurations from Parameter Store: {}", serviceConfigurationsParameterName);
-        return resolver;
+    public SqsIoWebhookEventProducer sqsIoWebhookEventProducer(SqsClient sqsClient, ObjectMapper objectMapper) {
+        return new SqsIoWebhookEventProducer(sqsClient, sqsWebhookEventsQueueName, objectMapper);
+    }
+
+    @Bean
+    public IoWebhookSignatureVerifier ioWebhookSignatureVerifier() {
+        return new IoWebhookSignatureVerifier(Clock.systemUTC());
+    }
+
+    @Bean
+    public IoServiceConfigurationCache ioServiceConfigurationCache(SecretsManagerClient secretsManagerClient,
+                                                                   SsmClient ssmClient,
+                                                                   ObjectMapper objectMapper) {
+        return new IoServiceConfigurationCache(secretsManagerClient, ssmClient, objectMapper, webhookSecretsName,
+                serviceConfigurationsParameterName, Clock.systemUTC());
+    }
+
+    @Bean
+    public IoServiceConfigurationResolver ioServiceConfigurationResolver(IoServiceConfigurationCache cache) {
+        return new IoServiceConfigurationResolver(cache);
     }
 }
