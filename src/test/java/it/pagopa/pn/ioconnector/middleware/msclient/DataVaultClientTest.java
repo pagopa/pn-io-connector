@@ -1,7 +1,6 @@
 package it.pagopa.pn.ioconnector.middleware.msclient;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Level;
 import it.pagopa.pn.commons.exceptions.PnHttpResponseException;
 import it.pagopa.pn.ioconnector.exceptions.PnDataVaultException;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.NotificationsApi;

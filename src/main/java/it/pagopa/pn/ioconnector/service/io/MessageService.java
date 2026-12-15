@@ -52,7 +52,7 @@ public class MessageService {
             Optional<IOConnectorRequestEntity> existing = requestDao.findByIdConsistentRead(request.getRequestId());
             if (existing.isPresent()) {
                 if (isSamePayload(cxId, request, existing.get())) {
-                    log.info("Richiesta duplicata con payload identico — requestId={}", request.getRequestId());
+                    log.info("Duplicate request with identical payload - requestId={}", request.getRequestId());
                     return Optional.empty();
                 } else {
                     throw new PnRuntimeException(
@@ -77,7 +77,7 @@ public class MessageService {
                 .createdAt(Instant.now())
                 .build();
 
-            log.info("Richiesta presa in carico — requestId={} iun={} senderServiceId={}",
+            log.info("Request accepted - requestId={} iun={} senderServiceId={}",
                     sqsMsg.getRequestId(),
                     sqsMsg.getIun(),
                     sqsMsg.getSenderServiceId());

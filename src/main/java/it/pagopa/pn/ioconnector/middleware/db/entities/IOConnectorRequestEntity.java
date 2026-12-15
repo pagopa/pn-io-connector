@@ -41,30 +41,6 @@ public class IOConnectorRequestEntity {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class Attachment {
-        private String id;
-        private String fileKey;
-        private String name;
-    }
-
-    @DynamoDbBean
-    @Data
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class PaymentData {
-        private Integer amount;
-        private String noticeCode;
-        private String creditorTaxId;
-        private String payee;
-        private Boolean invalidAfterDueDate;
-    }
-
-    @DynamoDbBean
-    @Data
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
     public static class Event {
         private String eventDate;
         private String status;

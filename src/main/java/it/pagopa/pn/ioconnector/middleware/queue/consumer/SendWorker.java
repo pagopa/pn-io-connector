@@ -95,19 +95,19 @@ public class SendWorker {
 
         String apiKey = ioService.getServiceUseKey(request.getSenderServiceId());
 
-        log.logChecking(CHECK_ATTACHMENTS);
-        if (!isAttachmentFormatValid(request) || !hasUniqueAttachmentIds(request)) {
-            handleInvalidAttachmentFormat(request);
-            acknowledgement.acknowledge();
-            log.logEndingProcess(SEND_WORKER_PROCESS);
-            return;
-        }
-        log.logCheckingOutcome(CHECK_ATTACHMENTS, true);
-
         String ioMessageId;
         try {
             String taxId = dataVaultService.deanonymize(request.getRecipientTaxId());
             LimitedProfile profile = ioService.checkUserProfile(taxId, apiKey);
+
+            MessageSendRequest requestToSend = message.getPayload();
+            requestToSend.setRecipientTaxId(taxId);
+            MessagePayloadDto payload = dataVaultClient.getMessagePayload(request.getMessageId());
+            requestToSend.setSubject(payload.getSubject());
+            requestToSend.setMarkdown(payload.getMarkdown());
+            requestToSend.setSensitiveContent(payload.getSensitiveContent());
+            requestToSend.setAttachments(mapAttachments(payload.getAttachments()));
+            requestToSend.setPaymentData(mapPaymentData(payload.getPaymentData()));
 
             log.logChecking(CHECK_SENDER_ALLOWED);
             if (!Boolean.TRUE.equals(profile.getSenderAllowed())) {
@@ -117,14 +117,16 @@ public class SendWorker {
                 return;
             }
             log.logCheckingOutcome(CHECK_SENDER_ALLOWED, true);
-            MessageSendRequest requestToSend = message.getPayload();
-            requestToSend.setRecipientTaxId(taxId);
-            MessagePayloadDto payload = dataVaultClient.getMessagePayload(request.getMessageId());
-            requestToSend.setSubject(payload.getSubject());
-            requestToSend.setMarkdown(payload.getMarkdown());
-            requestToSend.setSensitiveContent(payload.getSensitiveContent());
-            requestToSend.setAttachments(mapAttachments(payload.getAttachments()));
-            requestToSend.setPaymentData(mapPaymentData(payload.getPaymentData()));
+
+            log.logChecking(CHECK_ATTACHMENTS);
+            if (!isAttachmentFormatValid(requestToSend) || !hasUniqueAttachmentIds(requestToSend)) {
+                handleInvalidAttachmentFormat(request);
+                acknowledgement.acknowledge();
+                log.logEndingProcess(SEND_WORKER_PROCESS);
+                return;
+            }
+            log.logCheckingOutcome(CHECK_ATTACHMENTS, true);
+
             ioMessageId = ioService.sendMessage(requestToSend, apiKey);
         } catch (PnHttpResponseException | PnDataVaultException | PnIoGetProfileException ex) {
             int statusCode = resolveStatusCode(ex);
@@ -162,7 +164,6 @@ public class SendWorker {
                     .retryStep(currentStep + 1)
                     .lastRetryTimestamp(Instant.now().toString())
                     .build());
-            // Non ack: il messaggio rimane in flight e torna visibile dopo il visibility timeout
             log.logEndingProcess(SEND_WORKER_PROCESS, false, "retry scheduled step=" + currentStep + " statusCode=" + statusCode, null);
             return;
         }
