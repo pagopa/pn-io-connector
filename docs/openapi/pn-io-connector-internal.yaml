@@ -13,8 +13,63 @@ tags:
     description: Comunicazioni a valore legale verso App IO
   - name: FromIoMessage
     description: Endpoint invocati da App IO per il disclaimer di pre-apertura notifica
+  - name: IoWebhook
+    description: Ricezione degli eventi di cambio stato dei messaggi inviati da IO
 
 paths:
+  /io-connector/webhook/{serviceId}:
+    post:
+      tags: [IoWebhook]
+      summary: Ricezione eventi di cambio stato dei messaggi da IO
+      operationId: receiveIoWebhookEvents
+      description: >
+        Endpoint invocato da IO per notificare in modo push i cambi di stato dei messaggi.
+        Il body e' ricevuto come byte grezzi (format byte, nessuna conversione) perche' la firma (Standard Webhooks, HMAC-SHA256)
+        e' calcolata sui byte trasmessi: le intestazioni sono opzionali a livello di contratto
+        e la loro assenza e' gestita dal backend con 401.
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: webhook-id
+          in: header
+          required: false
+          description: Identificativo univoco della consegna. Facoltativo a livello di contratto, se assente il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-timestamp
+          in: header
+          required: false
+          description: Timestamp Unix in secondi della consegna. Facoltativo a livello di contratto, se assente o fuori tolleranza il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-signature
+          in: header
+          required: false
+          description: Firme HMAC-SHA256 nel formato v1,<base64>, separate da spazio. Facoltativo a livello di contratto, se assente il backend risponde 401.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: string
+              format: byte
+      responses:
+        '204':
+          description: Eventi ricevuti.
+        '400':
+          description: Body non conforme (non e' un array di oggetti).
+        '401':
+          description: Servizio non configurato, intestazioni assenti, timestamp fuori tolleranza o firma non valida.
+        '500':
+          description: Errore interno, anche nella scrittura in coda.
+        '503':
+          description: Webhook acceso per il servizio ma segreti di firma assenti.
+
   /io-connector/message:
     post:
       tags: [IoConnector]

@@ -1,0 +1,67 @@
+openapi: 3.0.1
+info:
+  title: pn-io-connector - webhook eventi di cambio stato da IO
+  version: 1.0.0
+  description: API pubblica invocata da IO per notificare i cambi di stato dei messaggi.
+
+tags:
+  - name: IoWebhook
+    description: Ricezione degli eventi di cambio stato dei messaggi inviati da IO
+
+paths:
+  /io-connector/webhook/{serviceId}:
+    post:
+      tags: [IoWebhook]
+      summary: Ricezione eventi di cambio stato dei messaggi da IO
+      operationId: receiveIoWebhookEvents
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: webhook-id
+          in: header
+          required: false
+          description: Identificativo univoco della consegna. Facoltativo a livello di contratto, se assente il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-timestamp
+          in: header
+          required: false
+          description: Timestamp Unix in secondi della consegna. Facoltativo a livello di contratto, se assente o fuori tolleranza il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-signature
+          in: header
+          required: false
+          description: Firme HMAC-SHA256 nel formato v1,<base64>, separate da spazio. Facoltativo a livello di contratto, se assente il backend risponde 401.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IoWebhookEvents'
+      responses:
+        '204':
+          description: Eventi ricevuti.
+        '400':
+          description: Body non conforme (non e' un array di oggetti).
+        '401':
+          description: Servizio non configurato, intestazioni assenti, timestamp fuori tolleranza o firma non valida.
+        '500':
+          description: Errore interno, anche nella scrittura in coda.
+        '503':
+          description: Webhook acceso per il servizio ma segreti di firma assenti.
+
+components:
+  schemas:
+    IoWebhookEvents:
+      type: array
+      items:
+        $ref: '#/components/schemas/IoWebhookEvent'
+    IoWebhookEvent:
+      type: object
+      additionalProperties: true
