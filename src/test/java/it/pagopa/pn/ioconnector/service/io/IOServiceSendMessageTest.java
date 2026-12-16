@@ -3,10 +3,14 @@ package it.pagopa.pn.ioconnector.service.io;
 import it.pagopa.pn.commons.exceptions.PnInternalException;
 import it.pagopa.pn.ioconnector.config.IoServiceConfigurationResolver;
 import it.pagopa.pn.ioconnector.exceptions.PnIoConnectorExceptionCodes;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.LocalizedContent;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessageResponseDto;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.NewMessage;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.PaymentData;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.middleware.msclient.IOClient;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -21,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -30,8 +35,16 @@ class IOServiceSendMessageTest {
 
     @Mock private IOClient ioClient;
     @Mock private IoServiceConfigurationResolver ioServiceConfigurationResolver;
+    @Mock private DataVaultClient dataVaultClient;
 
     @InjectMocks private IOService ioService;
+
+    @BeforeEach
+    void stubDataVault() {
+        lenient().when(dataVaultClient.getMessageById(any(), any()))
+                .thenReturn(new MessageResponseDto().primaryContent(
+                        new LocalizedContent().subject("Test subject").longBody("Test body")));
+    }
 
     @Test
     void sendMessage_buildsNewMessageWithAdvancedFeatureLevel() {
@@ -153,8 +166,7 @@ class IOServiceSendMessageTest {
                 .iun("IUN-001")
                 .recipientTaxId("RSSMRA80A01H501U")
                 .senderServiceId("SVC-001")
-                .subject("Test subject")
-                .markdown("Test body")
+                .messageId("00000000-0000-0000-0000-000000000001")
                 .pollingMaxDate(Instant.now().plusSeconds(3600))
                 .build();
     }

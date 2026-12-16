@@ -5,7 +5,9 @@ import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.ExternalMes
 import it.pagopa.pn.ioconnector.config.IoServiceConfigurationResolver;
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetProfileException;
 
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessageResponseDto;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProfile;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.middleware.msclient.IOClient;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.FiscalCodePayload;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.MessageContent;
@@ -30,6 +32,7 @@ public class IOService {
 
     private final IOClient ioClient;
     private final IoServiceConfigurationResolver ioServiceConfigurationResolver;
+    private final DataVaultClient dataVaultClient;
 
     public LimitedProfile checkUserProfile(String taxId, String apiKey) {
         FiscalCodePayload fiscalCodePayload = new FiscalCodePayload();
@@ -50,9 +53,10 @@ public class IOService {
     }
 
     public String sendMessage(MessageSendRequest request, String apiKey) {
+        MessageResponseDto payload = dataVaultClient.getMessageById(request.getMessageId(), request.getSenderServiceId());
         MessageContent content = new MessageContent();
-        content.setSubject(request.getSubject());
-        content.setMarkdown(request.getMarkdown());
+        content.setSubject(payload.getPrimaryContent().getSubject());
+        content.setMarkdown(payload.getPrimaryContent().getLongBody());
         content.setDueDate(request.getDueDate());
 
         if (request.getAttachments() != null && !request.getAttachments().isEmpty()) {

@@ -22,10 +22,6 @@ public class MessageSendRequest {
     private String recipientTaxId;
     private String senderServiceId;
     private String messageId;
-    @ToString.Exclude
-    private String subject;
-    @ToString.Exclude
-    private String markdown;
     private List<Attachment> attachments;
     private Boolean sensitiveContent;
     private String dueDate;

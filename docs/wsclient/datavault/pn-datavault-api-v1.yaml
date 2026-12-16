@@ -24,6 +24,8 @@ tags:
     description: Gestione deleghe
   - name: Notifications
     description: Gestione Notifiche
+  - name: Messages
+    description: Gestione messaggi comunicazione bonaria
 paths:
 
   ###############################################################################################
@@ -290,28 +292,59 @@ paths:
   ###                          GESTIONE DATI CONFIDENZIALI NOTIFICHE                          ###
   ###############################################################################################
 
-  '/datavault-private/v1/message-payload/{messageId}':
-    parameters:
-      - name: messageId
-        description: Identificativo del payload del messaggio
-        in: path
-        required: true
-        schema:
-          type: string
-    get:
-      operationId: getMessagePayload
-      summary: Recupera il payload del messaggio custodito su pn-data-vault
+  '/datavault-private/v1/messages':
+    post:
+      operationId: createMessage
+      summary: Crea un nuovo template di messaggio
       tags:
-        - Notifications
+        - Messages
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageRequestDto'
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Messaggio creato con successo
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessagePayloadDto'
+                $ref: '#/components/schemas/MessageResponseDto'
+        '400':
+          description: Validazione fallita
+          content:
+            application/problem+json:
+              schema:
+                $ref: 'remote-refs.yaml#/components/schemas/Problem'
+
+  '/datavault-private/v1/messages/{messageId}':
+    get:
+      operationId: getMessageById
+      summary: Recupera il contenuto di un messaggio
+      tags:
+        - Messages
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: senderId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dettaglio del messaggio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponseDto'
         '404':
-          description: Payload non trovato
+          description: Messaggio non trovato
           content:
             application/problem+json:
               schema:
@@ -743,52 +776,47 @@ components:
       items:
         $ref: '#/components/schemas/ConfidentialTimelineElementDto'
 
-    MessagePayloadDto:
+    LocalizedContent:
       type: object
-      description: Payload del messaggio App IO custodito su pn-data-vault.
+      required: [ subject, longBody, language ]
       properties:
         subject:
           type: string
+          format: password
           x-field-extra-annotation: "@lombok.ToString.Exclude"
-          description: Oggetto del messaggio.
-        markdown:
+        longBody:
           type: string
+          format: password
           x-field-extra-annotation: "@lombok.ToString.Exclude"
-          description: Corpo del messaggio in formato Markdown.
-        attachments:
-          type: array
-          description: Lista degli allegati del messaggio.
-          items:
-            $ref: '#/components/schemas/MessagePayloadAttachmentDto'
-        sensitiveContent:
-          type: boolean
-          description: Indica se il messaggio contiene informazioni sensibili.
-        paymentData:
-          $ref: '#/components/schemas/MessagePayloadPaymentDataDto'
+        shortBody:
+          type: string
+          format: password
+          x-field-extra-annotation: "@lombok.ToString.Exclude"
+        language:
+          type: string
+          enum: [ IT, DE, SL, FR ]
 
-    MessagePayloadAttachmentDto:
+    MessageRequestDto:
       type: object
+      required: [ senderId, primaryContent ]
       properties:
-        id:
+        senderId:
           type: string
-        fileKey:
-          type: string
-        name:
-          type: string
+        primaryContent:
+          $ref: '#/components/schemas/LocalizedContent'
 
-    MessagePayloadPaymentDataDto:
+    MessageResponseDto:
       type: object
-      properties:
-        amount:
-          type: integer
-        noticeCode:
-          type: string
-        creditorTaxId:
-          type: string
-        payee:
-          type: string
-        invalidAfterDueDate:
-          type: boolean
+      allOf:
+        - $ref: '#/components/schemas/MessageRequestDto'
+        - type: object
+          properties:
+            messageId:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
 
     ConfidentialTimelineElementDto:
       type: object

@@ -16,10 +16,6 @@ import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
 import it.pagopa.pn.ioconnector.model.OutcomePollingRequest;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProfile;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadAttachmentDto;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadPaymentDataDto;
-import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.io.IOService;
 import org.junit.jupiter.api.Test;
@@ -71,7 +67,6 @@ class SendWorkerTest {
 
     @Mock private IOService ioService;
     @Mock private DataVaultService dataVaultService;
-    @Mock private DataVaultClient dataVaultClient;
     @Mock private IOConnectorRequestDao dao;
     @Mock private EventBridgeProducer eventBridgeProducer;
     @Mock private SqsClient sqsClient;
@@ -92,7 +87,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(false);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
 
         sendWorker.process(message, acknowledgement);
 
@@ -119,7 +114,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-001");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -160,7 +155,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new RuntimeException("IO 500"));
 
@@ -188,9 +183,6 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto()
-                .paymentData(new MessagePayloadPaymentDataDto()
-                        .amount(100).noticeCode("302000000000000000").creditorTaxId("77777777777")));
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-002");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -224,7 +216,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Too Many Requests", 429));
 
@@ -266,7 +258,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Service Unavailable", 503));
 
@@ -304,7 +296,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Bad Gateway", 502));
 
@@ -343,7 +335,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Not Found", 404));
 
@@ -412,7 +404,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(null);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
 
         sendWorker.process(message, acknowledgement);
 
@@ -462,12 +454,11 @@ class SendWorkerTest {
     @Test
     void invalidAttachmentFormat_nonPdfExtension_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().fileKey("documento.docx").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().fileKey("documento.docx")));
 
         sendWorker.process(message, acknowledgement);
 
@@ -492,12 +483,11 @@ class SendWorkerTest {
     @Test
     void invalidAttachmentFormat_nullFileKey_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().fileKey(null).build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().fileKey(null)));
 
         sendWorker.process(message, acknowledgement);
 
@@ -512,14 +502,13 @@ class SendWorkerTest {
     @Test
     void duplicateAttachmentIds_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(
+                MessageSendRequest.Attachment.builder().id("att-1").fileKey("doc1.pdf").name("doc1.pdf").build(),
+                MessageSendRequest.Attachment.builder().id("att-1").fileKey("doc2.pdf").name("doc2.pdf").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(
-                        new MessagePayloadAttachmentDto().id("att-1").fileKey("doc1.pdf").name("doc1.pdf"),
-                        new MessagePayloadAttachmentDto().id("att-1").fileKey("doc2.pdf").name("doc2.pdf")));
 
         sendWorker.process(message, acknowledgement);
 
@@ -544,12 +533,11 @@ class SendWorkerTest {
     @Test
     void nullAttachmentId_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id(null).fileKey("doc.pdf").name("doc.pdf").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id(null).fileKey("doc.pdf").name("doc.pdf")));
 
         sendWorker.process(message, acknowledgement);
 
@@ -564,12 +552,11 @@ class SendWorkerTest {
     @Test
     void blankAttachmentId_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("   ").fileKey("doc.pdf").name("doc.pdf").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("   ").fileKey("doc.pdf").name("doc.pdf")));
 
         sendWorker.process(message, acknowledgement);
 
@@ -584,12 +571,11 @@ class SendWorkerTest {
     @Test
     void invalidAttachmentFormat_nameWithoutPdf_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("att-1").fileKey("doc.pdf").name("documento").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("att-1").fileKey("doc.pdf").name("documento")));
 
         sendWorker.process(message, acknowledgement);
 
@@ -604,12 +590,11 @@ class SendWorkerTest {
     @Test
     void invalidAttachmentFormat_nullName_updatesDbAndPublishesEvent() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("att-1").fileKey("doc.pdf").name(null).build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("att-1").fileKey("doc.pdf").name(null)));
 
         sendWorker.process(message, acknowledgement);
 
@@ -624,14 +609,13 @@ class SendWorkerTest {
     @Test
     void validAttachment_caseInsensitivePdfSuffix_isAccepted() throws Exception {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("att-1").fileKey("doc.PDF").name("documento.Pdf").build()));
         Message<MessageSendRequest> message = buildMessage(request);
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("att-1").fileKey("doc.PDF").name("documento.Pdf")));
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-001");
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -748,9 +732,6 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto()
-                .paymentData(new MessagePayloadPaymentDataDto()
-                        .amount(100).noticeCode("302000000000000000").creditorTaxId("77777777777")));
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Bad Request", 400));
 
@@ -777,7 +758,7 @@ class SendWorkerTest {
         LimitedProfile profile = new LimitedProfile();
         profile.setSenderAllowed(true);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(profile);
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Internal Server Error", 500));
 
@@ -819,8 +800,7 @@ class SendWorkerTest {
                 .iun("IUN-001")
                 .recipientTaxId(TOKEN_TAX_ID)
                 .senderServiceId("SVC-001")
-                .subject("Test subject")
-                .markdown("Test body")
+                .messageId("00000000-0000-0000-0000-000000000001")
                 .pollingMaxDate(Instant.now().plusSeconds(3600))
                 .build();
     }
@@ -853,7 +833,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenAnswer(sendMessageAnswer);
         when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
         when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
@@ -865,18 +845,14 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(false));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
-    }
 
-    private MessagePayloadDto payloadWithAttachments(MessagePayloadAttachmentDto... atts) {
-        return new MessagePayloadDto().attachments(List.of(atts));
     }
 
     private void stubNonRetryableFailure(MessageSendRequest request) {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Error in call url=https://api.io.pagopa.it/api/v1/messages"
                         + " method=POST statusCode=404 and body=<html>Not Found</html>", 404));
@@ -954,7 +930,7 @@ class SendWorkerTest {
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenThrow(new RuntimeException("IO 500"));
 
         assertThatThrownBy(() -> sendWorker.process(message, acknowledgement))
@@ -991,11 +967,10 @@ class SendWorkerTest {
     @Test
     void process_invalidAttachments_logsCheckingFailed() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("att-1").fileKey("documento.docx").build()));
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("att-1").fileKey("documento.docx")));
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(SendWorker.class)) {
             sendWorker.process(buildMessageWithTrace(request), acknowledgement);
@@ -1007,9 +982,8 @@ class SendWorkerTest {
     @Test
     void process_validAttachments_logsCheckingPassed() {
         MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder().id("att-1").fileKey("safestorage://document.pdf").name("document.pdf").build()));
         stubHappyPath(request, invocation -> "IO-MSG-001");
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(
-                payloadWithAttachments(new MessagePayloadAttachmentDto().id("att-1").fileKey("safestorage://document.pdf").name("document.pdf")));
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(SendWorker.class)) {
             sendWorker.process(buildMessageWithTrace(request), acknowledgement);
@@ -1036,7 +1010,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new PnHttpResponseException("Too Many Requests", 429));
         when(dao.findById(request.getRequestId())).thenReturn(Optional.of(
@@ -1155,7 +1129,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key"))).thenThrow(realisticIoException(502));
         when(dao.findById(request.getRequestId())).thenReturn(Optional.of(
                 IOConnectorRequestEntity.builder().requestId(request.getRequestId()).retryStep(null).build()));
@@ -1178,7 +1152,7 @@ class SendWorkerTest {
         when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
         when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
         when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+
         when(ioService.sendMessage(eq(request), eq("api-key")))
                 .thenThrow(new IllegalStateException("unexpected failure for " + REAL_TAX_ID));
         Message<MessageSendRequest> message = buildMessageWithTrace(request);

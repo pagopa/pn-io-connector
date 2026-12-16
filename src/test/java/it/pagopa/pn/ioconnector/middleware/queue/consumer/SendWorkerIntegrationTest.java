@@ -13,7 +13,6 @@ import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProf
 import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
 import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.eventbridge.EventBridgeProducer;
@@ -108,7 +107,6 @@ class SendWorkerIntegrationTest {
         pollingQueueUrl = sqsClient.getQueueUrl(r -> r.queueName(config.getSqsPollingQueueName())).queueUrl();
         sqsClient.purgeQueue(r -> r.queueUrl(pollingQueueUrl));
         when(dataVaultService.deanonymize(anyString())).thenAnswer(i -> i.getArgument(0));
-        when(dataVaultClient.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
     }
 
     @Test
@@ -353,11 +351,9 @@ class SendWorkerIntegrationTest {
     }
 
     @Test
-    void sentToIo_doesNotLogSubjectAndMarkdown(CapturedOutput output) throws Exception {
-        String subjectMarker = "SUBJ-MARKER-" + UUID.randomUUID();
-        String markdownMarker = "MD-MARKER-" + UUID.randomUUID();
-        MessageSendRequest request = buildRequest("INT-LOG-001", subjectMarker, markdownMarker);
-        dao.save(buildEntity("INT-LOG-001", null, subjectMarker, markdownMarker));
+    void sentToIo_logsExpectedDynamoDbOperations(CapturedOutput output) throws Exception {
+        MessageSendRequest request = buildRequest("INT-LOG-001");
+        dao.save(buildEntity("INT-LOG-001", null));
 
         String receiptHandle = enqueueAndReceive(request);
         Message<MessageSendRequest> message = buildMessage(request, receiptHandle);
@@ -371,18 +367,14 @@ class SendWorkerIntegrationTest {
         Optional<IOConnectorRequestEntity> updated = dao.findById("INT-LOG-001");
         assertThat(updated).isPresent();
         assertThat(updated.get().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
-        assertThat(output.getAll())
-                .contains("Putting data in DynamoDb table", "Update data in DynamoDb table")
-                .doesNotContain(subjectMarker, markdownMarker);
+        assertThat(output.getAll()).contains("Putting data in DynamoDb table", "Update data in DynamoDb table");
         verify(acknowledgement).acknowledge();
     }
 
     @Test
-    void longRetry_doesNotLogSubjectAndMarkdown(CapturedOutput output) throws Exception {
-        String subjectMarker = "SUBJ-MARKER-" + UUID.randomUUID();
-        String markdownMarker = "MD-MARKER-" + UUID.randomUUID();
-        MessageSendRequest request = buildRequest("INT-LOG-002", subjectMarker, markdownMarker);
-        dao.save(buildEntity("INT-LOG-002", null, subjectMarker, markdownMarker));
+    void longRetry_logsExpectedDynamoDbOperations(CapturedOutput output) throws Exception {
+        MessageSendRequest request = buildRequest("INT-LOG-002");
+        dao.save(buildEntity("INT-LOG-002", null));
 
         String receiptHandle = enqueueAndReceive(request);
         Message<MessageSendRequest> message = buildMessage(request, receiptHandle);
@@ -397,9 +389,7 @@ class SendWorkerIntegrationTest {
         Optional<IOConnectorRequestEntity> updated = dao.findById("INT-LOG-002");
         assertThat(updated).isPresent();
         assertThat(updated.get().getRetryStep()).isEqualTo(1);
-        assertThat(output.getAll())
-                .contains("Get data in DynamoDb table", "Update data in DynamoDb table")
-                .doesNotContain(subjectMarker, markdownMarker);
+        assertThat(output.getAll()).contains("Get data in DynamoDb table", "Update data in DynamoDb table");
     }
 
     private static final String TRACE_HEADER = "Sqs_Msa_AWSTraceHeader";
@@ -511,10 +501,6 @@ class SendWorkerIntegrationTest {
     }
 
     private MessageSendRequest buildRequest(String requestId) {
-        return buildRequest(requestId, "Integration Test Subject", "Integration test body");
-    }
-
-    private MessageSendRequest buildRequest(String requestId, String subject, String markdown) {
         return MessageSendRequest.builder()
                 .requestId(requestId)
                 .xPagopaIoConCxId("pn-delivery-push")
@@ -522,17 +508,11 @@ class SendWorkerIntegrationTest {
                 .recipientTaxId("RSSMRA80A01H501U")
                 .senderServiceId("SVC-INT-001")
                 .messageId("MSG-INT-001")
-                .subject(subject)
-                .markdown(markdown)
                 .pollingMaxDate(Instant.now().plusSeconds(3600))
                 .build();
     }
 
     private IOConnectorRequestEntity buildEntity(String requestId, Integer retryStep) {
-        return buildEntity(requestId, retryStep, "Integration Test Subject", "Integration test body");
-    }
-
-    private IOConnectorRequestEntity buildEntity(String requestId, Integer retryStep, String subject, String markdown) {
         return IOConnectorRequestEntity.builder()
                 .requestId(requestId)
                 .iun("IUN-INT-001")

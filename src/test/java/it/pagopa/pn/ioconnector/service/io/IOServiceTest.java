@@ -1,10 +1,13 @@
 package it.pagopa.pn.ioconnector.service.io;
 
 import it.pagopa.pn.ioconnector.config.IoServiceConfigurationResolver;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.LocalizedContent;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessageResponseDto;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.ExternalMessageResponseWithContent;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.MessageContent;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.NewMessage;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.PaymentData;
+import it.pagopa.pn.ioconnector.middleware.msclient.DataVaultClient;
 import it.pagopa.pn.ioconnector.middleware.msclient.IOClient;
 import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
@@ -30,6 +33,7 @@ class IOServiceTest {
 
     @Mock private IOClient ioClient;
     @Mock private IoServiceConfigurationResolver ioServiceConfigurationResolver;
+    @Mock private DataVaultClient dataVaultClient;
     @InjectMocks private IOService ioService;
 
     private static final String API_KEY = "test-api-key";
@@ -45,12 +49,14 @@ class IOServiceTest {
         var request = MessageSendRequest.builder()
                 .recipientTaxId("RSSMRA80A01H501U")
                 .senderServiceId("SVC-001")
-                .subject("Avviso di pagamento")
-                .markdown("Testo del messaggio")
+                .messageId("00000000-0000-0000-0000-000000000001")
                 .dueDate("2026-06-30T23:59:59Z")
                 .paymentData(paymentData)
                 .build();
 
+        when(dataVaultClient.getMessageById("00000000-0000-0000-0000-000000000001", "SVC-001"))
+                .thenReturn(new MessageResponseDto().primaryContent(
+                        new LocalizedContent().subject("Avviso di pagamento").longBody("Testo del messaggio")));
         when(ioServiceConfigurationResolver.getOrganizationFiscalCode("SVC-001")).thenReturn("12345678910");
         when(ioClient.sendMessage(any(NewMessage.class), eq(API_KEY))).thenReturn("IO-MSG-001");
 
@@ -174,11 +180,13 @@ class IOServiceTest {
     void sendMessage_withNullPaymentData_omitsPaymentData() {
         var request = MessageSendRequest.builder()
                 .recipientTaxId("RSSMRA80A01H501U")
-                .subject("Avviso senza pagamento")
-                .markdown("Testo")
+                .messageId("00000000-0000-0000-0000-000000000002")
                 .paymentData(null)
                 .build();
 
+        when(dataVaultClient.getMessageById(any(), any()))
+                .thenReturn(new MessageResponseDto().primaryContent(
+                        new LocalizedContent().subject("S").longBody("B")));
         when(ioClient.sendMessage(any(NewMessage.class), eq(API_KEY))).thenReturn("IO-MSG-002");
 
         ioService.sendMessage(request, API_KEY);
@@ -200,11 +208,13 @@ class IOServiceTest {
                 .requestId("REQ-ATTACH-001")
                 .recipientTaxId("RSSMRA80A01H501U")
                 .senderServiceId("SVC-001")
-                .subject("Con allegati")
-                .markdown("Testo")
+                .messageId("00000000-0000-0000-0000-000000000003")
                 .attachments(List.of(attachment))
                 .build();
 
+        when(dataVaultClient.getMessageById(any(), any()))
+                .thenReturn(new MessageResponseDto().primaryContent(
+                        new LocalizedContent().subject("S").longBody("B")));
         when(ioServiceConfigurationResolver.getConfigurationId("SVC-001")).thenReturn("CONF-001");
         when(ioClient.sendMessage(any(NewMessage.class), eq(API_KEY))).thenReturn("IO-MSG-003");
 

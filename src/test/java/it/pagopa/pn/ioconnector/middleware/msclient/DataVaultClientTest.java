@@ -3,10 +3,11 @@ package it.pagopa.pn.ioconnector.middleware.msclient;
 import ch.qos.logback.classic.Level;
 import it.pagopa.pn.commons.exceptions.PnHttpResponseException;
 import it.pagopa.pn.ioconnector.exceptions.PnDataVaultException;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.NotificationsApi;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.MessagesApi;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.api.RecipientsApi;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.BaseRecipientDto;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.LocalizedContent;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessageResponseDto;
 import it.pagopa.pn.ioconnector.utils.LogEventCaptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,7 +28,7 @@ import static org.mockito.Mockito.when;
 class DataVaultClientTest {
 
     @Mock private RecipientsApi recipientsApi;
-    @Mock private NotificationsApi notificationsApi;
+    @Mock private MessagesApi messagesApi;
     @InjectMocks private DataVaultClient dataVaultClient;
 
     @Test
@@ -72,32 +74,35 @@ class DataVaultClientTest {
     }
 
     @Test
-    void getMessagePayload_returnsPayloadFromDataVault() {
-        MessagePayloadDto expected = new MessagePayloadDto().subject("Avviso notifica").markdown("Testo avviso");
-        when(notificationsApi.getMessagePayload("MSG-001")).thenReturn(expected);
+    void getMessageById_returnsPayloadFromDataVault() {
+        LocalizedContent content = new LocalizedContent().subject("Avviso notifica").longBody("Testo avviso");
+        MessageResponseDto expected = new MessageResponseDto().primaryContent(content);
+        when(messagesApi.getMessageById(UUID.fromString("00000000-0000-0000-0000-000000000001"), "SVC-001"))
+                .thenReturn(expected);
 
-        MessagePayloadDto result = dataVaultClient.getMessagePayload("MSG-001");
+        MessageResponseDto result = dataVaultClient.getMessageById("00000000-0000-0000-0000-000000000001", "SVC-001");
 
         assertThat(result).isNotNull();
-        assertThat(result.getSubject()).isEqualTo("Avviso notifica");
-        assertThat(result.getMarkdown()).isEqualTo("Testo avviso");
+        assertThat(result.getPrimaryContent().getSubject()).isEqualTo("Avviso notifica");
+        assertThat(result.getPrimaryContent().getLongBody()).isEqualTo("Testo avviso");
     }
 
     @Test
-    void getMessagePayload_error_throwsPnDataVaultException() {
-        when(notificationsApi.getMessagePayload(any()))
+    void getMessageById_error_throwsPnDataVaultException() {
+        when(messagesApi.getMessageById(any(), any()))
                 .thenThrow(new PnHttpResponseException("Not Found", 404));
 
-        assertThatThrownBy(() -> dataVaultClient.getMessagePayload("MSG-NOT-FOUND"))
+        assertThatThrownBy(() -> dataVaultClient.getMessageById("00000000-0000-0000-0000-000000000002", "SVC-001"))
                 .isInstanceOf(PnDataVaultException.class);
     }
 
     @Test
-    void getMessagePayload_logsInvocation() {
-        when(notificationsApi.getMessagePayload(any())).thenReturn(new MessagePayloadDto());
+    void getMessageById_logsInvocation() {
+        LocalizedContent content = new LocalizedContent().subject("S").longBody("B");
+        when(messagesApi.getMessageById(any(), any())).thenReturn(new MessageResponseDto().primaryContent(content));
 
         try (LogEventCaptor logs = LogEventCaptor.attachTo(DataVaultClient.class)) {
-            dataVaultClient.getMessagePayload("MSG-001");
+            dataVaultClient.getMessageById("00000000-0000-0000-0000-000000000001", "SVC-001");
 
             assertThat(logs.hasEvent(Level.INFO, "[DOWNSTREAM] Invoking external service pn-data-vault")).isTrue();
         }

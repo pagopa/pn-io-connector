@@ -2,10 +2,8 @@ package it.pagopa.pn.ioconnector.service.io;
 
 import it.pagopa.pn.commons.utils.MDCUtils;
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetMessageNotFoundException;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadAttachmentDto;
-import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessagePayloadDto;
+import it.pagopa.pn.ioconnector.generated.openapi.msclient.datavault.v1.dto.MessageResponseDto;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponse;
-import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponseAttachmentsInner;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.GetMessageResponseDetails;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
@@ -17,7 +15,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -57,26 +54,14 @@ public class GetMessageService {
     }
 
     private GetMessageResponse buildResponse(IOConnectorRequestEntity entity) {
-        MessagePayloadDto payload = dataVaultClient.getMessagePayload(entity.getMessageId());
+        MessageResponseDto payload = dataVaultClient.getMessageById(entity.getMessageId(), entity.getSenderServiceId());
 
         GetMessageResponseDetails details = new GetMessageResponseDetails()
-                .subject(payload.getSubject())
-                .markdown(payload.getMarkdown());
-
-        List<GetMessageResponseAttachmentsInner> attachments = new ArrayList<>();
-        if (payload.getAttachments() != null) {
-            for (MessagePayloadAttachmentDto att : payload.getAttachments()) {
-                String name = att.getName() != null ? att.getName() : att.getFileKey();
-                GetMessageResponseAttachmentsInner inner = new GetMessageResponseAttachmentsInner()
-                        .id(att.getId())
-                        .name(name)
-                        .url(att.getFileKey());
-                attachments.add(inner);
-            }
-        }
+                .subject(payload.getPrimaryContent().getSubject())
+                .markdown(payload.getPrimaryContent().getLongBody());
 
         return new GetMessageResponse()
                 .details(details)
-                .attachments(attachments);
+                .attachments(new ArrayList<>());
     }
 }
