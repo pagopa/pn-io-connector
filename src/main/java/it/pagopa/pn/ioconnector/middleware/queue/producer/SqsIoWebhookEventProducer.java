@@ -15,6 +15,7 @@ import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequest;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequestEntry;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchResponse;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
@@ -22,6 +23,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class SqsIoWebhookEventProducer {
 
     private static final int MAX_BATCH_SIZE = 10;
+    private static final int MAX_BATCH_PAYLOAD_BYTES = 1024 * 1024;
 
     private final SqsClient sqsClient;
     private final String queueName;
@@ -47,9 +49,18 @@ public class SqsIoWebhookEventProducer {
                 bodies.add(serialize(serviceId, event));
             }
             String url = resolveQueueUrl();
-            for (int from = 0; from < bodies.size(); from += MAX_BATCH_SIZE) {
-                sendBatch(url, bodies, from, Math.min(from + MAX_BATCH_SIZE, bodies.size()));
+            int from = 0;
+            int payloadBytes = 0;
+            for (int i = 0; i < bodies.size(); i++) {
+                int bodyBytes = bodies.get(i).getBytes(StandardCharsets.UTF_8).length;
+                if (i > from && (i - from == MAX_BATCH_SIZE || payloadBytes + bodyBytes > MAX_BATCH_PAYLOAD_BYTES)) {
+                    sendBatch(url, bodies, from, i);
+                    from = i;
+                    payloadBytes = 0;
+                }
+                payloadBytes += bodyBytes;
             }
+            sendBatch(url, bodies, from, bodies.size());
         } catch (PnInternalException e) {
             throw e;
         } catch (RuntimeException e) {

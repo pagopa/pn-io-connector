@@ -25,6 +25,7 @@ import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequest;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequestEntry;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchResponse;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -132,6 +133,32 @@ class SqsIoWebhookEventProducerTest {
             messageIds.add(objectMapper.readTree(entry.messageBody()).get("event").get("messageId").asText());
         }
         assertThat(messageIds).hasSize(25).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void sendEvents_largeEvents_splitsBatchesWithinAggregatePayloadLimitPreservingOrder() throws Exception {
+        stubQueueUrl();
+        stubBatchSuccess();
+        List<JsonNode> events = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            events.add(objectMapper.readTree("{\"eventType\":\"message.status.processed\",\"messageId\":\"M" + i
+                    + "\",\"padding\":\"" + "x".repeat(120 * 1024) + "\"}"));
+        }
+
+        producer.sendEvents("SVC-001", events);
+
+        ArgumentCaptor<SendMessageBatchRequest> batches = ArgumentCaptor.forClass(SendMessageBatchRequest.class);
+        verify(sqsClient, times(2)).sendMessageBatch(batches.capture());
+        assertThat(batches.getAllValues()).allSatisfy(b ->
+                assertThat(b.entries().stream()
+                        .mapToInt(e -> e.messageBody().getBytes(StandardCharsets.UTF_8).length).sum())
+                        .isLessThanOrEqualTo(1024 * 1024));
+        List<String> messageIds = new ArrayList<>();
+        for (SendMessageBatchRequestEntry entry : batches.getAllValues().stream()
+                .flatMap(b -> b.entries().stream()).toList()) {
+            messageIds.add(objectMapper.readTree(entry.messageBody()).get("event").get("messageId").asText());
+        }
+        assertThat(messageIds).containsExactly("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9");
     }
 
     @Test
