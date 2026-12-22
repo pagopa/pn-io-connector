@@ -262,7 +262,7 @@ Parameters:
   IoWebhookWafAllowedCidrs:
     Type: String
     Default: ''
-    Description: 'Comma separated CIDRs allowed by the WAF of the IO webhook API; empty means managed rules only'
+    Description: 'Comma separated CIDRs allowed by the WAF of the IO webhook API; empty means the IO webhook API is not exposed'
 
   # -- Dominio legale: invio messaggi ------------------------------------------------
   DeliveryPushInputsQueueName:
@@ -329,6 +329,9 @@ Parameters:
     Type: String
     Default: '-Dreactor.netty.ioWorkerCount=50'
     Description: Java tool options for the Fargate tasks
+
+Conditions:
+  HasIoWebhookWafAllowedCidrs: !Not [!Equals [!Ref IoWebhookWafAllowedCidrs, '']]
 
 Resources:
   PnIoConnectorMicroservice:
@@ -504,6 +507,7 @@ Resources:
 
   PnIoConnectorWebhookPublicApi:
     Type: AWS::CloudFormation::Stack
+    Condition: HasIoWebhookWafAllowedCidrs
     Properties:
       TemplateURL: !Sub '${TemplateBucketBaseUrl}/fragments/api-gw-expose-service-openapi.yaml'
       Parameters:
@@ -521,6 +525,7 @@ Resources:
 
   PnIoConnectorWebhookPublicApiWaf:
     Type: AWS::CloudFormation::Stack
+    Condition: HasIoWebhookWafAllowedCidrs
     Properties:
       TemplateURL: !Sub '${TemplateBucketBaseUrl}/fragments/api-gw-waf-acl.yaml'
       Parameters:
