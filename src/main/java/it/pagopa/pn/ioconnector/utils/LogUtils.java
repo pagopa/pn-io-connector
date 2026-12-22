@@ -16,6 +16,7 @@ public class LogUtils {
     public static final String CHECK_ENABLE_IO_ACTIVATION_MESSAGE = "enableIoActivationMessage";
     public static final String SEND_WORKER_PROCESS = "sendWorkerProcess";
     public static final String POLLING_WORKER_PROCESS = "pollingWorkerProcess";
+    public static final String WEBHOOK_EVENT_WORKER_PROCESS = "webhookEventWorkerProcess";
     public static final String CHECK_ATTACHMENTS = "attachments validity";
     public static final String CHECK_SENDER_ALLOWED = "sender allowed";
 

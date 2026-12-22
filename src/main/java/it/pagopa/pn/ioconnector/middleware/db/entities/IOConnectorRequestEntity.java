@@ -1,9 +1,11 @@
 package it.pagopa.pn.ioconnector.middleware.db.entities;
 
+import it.pagopa.pn.ioconnector.model.OutcomeSource;
 import lombok.*;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.*;
 
 import java.util.List;
+import java.util.Set;
 
 @DynamoDbBean
 @Data
@@ -41,6 +43,14 @@ public class IOConnectorRequestEntity {
     private Long ttl;
     private Integer retryStep;
     private String lastRetryTimestamp;
+    private Set<String> reachedTypes;
+    private Set<String> pendingTypes;
+    private Integer statusRank;
+    private String outcomeSource;
+
+    public OutcomeSource effectiveOutcomeSource() {
+        return outcomeSource == null ? OutcomeSource.POLLING : OutcomeSource.valueOf(outcomeSource);
+    }
 
     @DynamoDbBean
     @Data
@@ -74,5 +84,6 @@ public class IOConnectorRequestEntity {
     public static class Event {
         private String eventDate;
         private String status;
+        private String acquiredAt;
     }
 }

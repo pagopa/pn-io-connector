@@ -13,6 +13,7 @@ import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProf
 import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
+import it.pagopa.pn.ioconnector.model.OutcomeSource;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.eventbridge.EventBridgeProducer;
 import it.pagopa.pn.ioconnector.service.io.IOService;
@@ -48,6 +49,7 @@ import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeValue;
 import software.amazon.awssdk.services.sqs.model.SendMessageResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -104,6 +106,39 @@ class SendWorkerIntegrationTest {
         pollingQueueUrl = sqsClient.getQueueUrl(r -> r.queueName(config.getSqsPollingQueueName())).queueUrl();
         sqsClient.purgeQueue(r -> r.queueUrl(pollingQueueUrl));
         when(dataVaultService.deanonymize(anyString())).thenAnswer(i -> i.getArgument(0));
+    }
+
+    private MessageSendRequest buildRequestForService(String requestId, String serviceId) {
+        MessageSendRequest request = buildRequest(requestId);
+        request.setSenderServiceId(serviceId);
+        return request;
+    }
+
+    private IOConnectorRequestEntity buildEntityForService(String requestId, String serviceId) {
+        IOConnectorRequestEntity entity = buildEntity(requestId, null);
+        entity.setSenderServiceId(serviceId);
+        return entity;
+    }
+
+    private int pollingMessagesCount(String requestId) {
+        int count = 0;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            List<software.amazon.awssdk.services.sqs.model.Message> received = sqsClient.receiveMessage(r -> r
+                    .queueUrl(pollingQueueUrl)
+                    .maxNumberOfMessages(10)
+                    .waitTimeSeconds(2)).messages();
+            if (received.isEmpty()) {
+                break;
+            }
+            count += (int) received.stream().filter(m -> m.body().contains(requestId)).count();
+        }
+        return count;
+    }
+
+    private void stubSuccessfulSend(MessageSendRequest request, String ioMessageId) {
+        when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("test-api-key");
+        when(ioService.checkUserProfile(anyString(), eq("test-api-key"))).thenReturn(buildAllowedProfile());
+        when(ioService.sendMessage(any(), eq("test-api-key"))).thenReturn(ioMessageId);
     }
 
     @Test
@@ -368,7 +403,7 @@ class SendWorkerIntegrationTest {
         assertThat(updated.get().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
         assertThat(updated.get().getMarkdown()).isEqualTo(markdownMarker);
         assertThat(output.getAll())
-                .contains("Putting data in DynamoDb table", "Update data in DynamoDb table")
+                .contains("Putting data in DynamoDb table")
                 .doesNotContain(subjectMarker, markdownMarker);
         verify(acknowledgement).acknowledge();
     }
@@ -492,6 +527,116 @@ class SendWorkerIntegrationTest {
         verify(acknowledgement).acknowledge();
         Message<?> polling = receiveFromPollingQueue();
         assertThat(polling.getHeaders()).doesNotContainKey(TRACE_HEADER);
+    }
+
+    @Test
+    void sentToIo_whenWebhookEnabled_persistsWebhookSourceInOneUpdateAndDoesNotQueuePolling() throws Exception {
+        MessageSendRequest request = buildRequestForService("INT-SRC-001", "SVC-WEBHOOK-ACTIVE");
+        dao.save(buildEntityForService("INT-SRC-001", "SVC-WEBHOOK-ACTIVE"));
+        stubSuccessfulSend(request, "IO-MSG-SRC-001");
+
+        sendWorker.process(buildMessage(request, enqueueAndReceive(request)), acknowledgement);
+
+        IOConnectorRequestEntity fromDb = dao.findById("INT-SRC-001").orElseThrow();
+        assertThat(fromDb.getIoMessageId()).isEqualTo("IO-MSG-SRC-001");
+        assertThat(fromDb.getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
+        assertThat(fromDb.getOutcomeSource()).isEqualTo("WEBHOOK");
+        assertThat(fromDb.getEventList()).hasSize(1);
+        assertThat(fromDb.getEventList().get(0).getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
+        assertThat(pollingMessagesCount("INT-SRC-001")).isZero();
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventType()).isEqualTo(EventType.SENT_TO_IO);
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sentToIo_whenWebhookDisabled_persistsPollingSourceAndQueuesPolling() throws Exception {
+        MessageSendRequest request = buildRequestForService("INT-SRC-002", "SVC-WEBHOOK-INACTIVE");
+        dao.save(buildEntityForService("INT-SRC-002", "SVC-WEBHOOK-INACTIVE"));
+        stubSuccessfulSend(request, "IO-MSG-SRC-002");
+
+        sendWorker.process(buildMessage(request, enqueueAndReceive(request)), acknowledgement);
+
+        IOConnectorRequestEntity fromDb = dao.findById("INT-SRC-002").orElseThrow();
+        assertThat(fromDb.getIoMessageId()).isEqualTo("IO-MSG-SRC-002");
+        assertThat(fromDb.getOutcomeSource()).isEqualTo("POLLING");
+        assertThat(fromDb.getEventList()).hasSize(1);
+        assertThat(pollingMessagesCount("INT-SRC-002")).isEqualTo(1);
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sentToIo_whenWebhookFlagAbsent_persistsPollingSource() throws Exception {
+        MessageSendRequest request = buildRequest("INT-SRC-003");
+        dao.save(buildEntity("INT-SRC-003", null));
+        stubSuccessfulSend(request, "IO-MSG-SRC-003");
+
+        sendWorker.process(buildMessage(request, enqueueAndReceive(request)), acknowledgement);
+
+        assertThat(dao.findById("INT-SRC-003").orElseThrow().getOutcomeSource()).isEqualTo("POLLING");
+        assertThat(pollingMessagesCount("INT-SRC-003")).isEqualTo(1);
+    }
+
+    @Test
+    void redelivery_whenIoMessageIdPresentAndPollingSource_doesNotResendNorRewriteAndQueuesPolling() throws Exception {
+        MessageSendRequest request = buildRequest("INT-IDEM-001");
+        IOConnectorRequestEntity entity = buildEntity("INT-IDEM-001", null);
+        entity.setIoMessageId("IO-MSG-IDEM-001");
+        entity.setStatus(EventType.SENT_TO_IO.name());
+        entity.setOutcomeSource(OutcomeSource.POLLING.name());
+        entity.setEventList(List.of(IOConnectorRequestEntity.Event.builder()
+                .eventDate(Instant.now().toString())
+                .status(EventType.SENT_TO_IO.name())
+                .build()));
+        dao.save(entity);
+        IOConnectorRequestEntity before = dao.findById("INT-IDEM-001").orElseThrow();
+
+        sendWorker.process(buildMessage(request, enqueueAndReceive(request)), acknowledgement);
+
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(ioService, never()).checkUserProfile(any(), any());
+        assertThat(dao.findById("INT-IDEM-001").orElseThrow()).isEqualTo(before);
+        assertThat(pollingMessagesCount("INT-IDEM-001")).isEqualTo(1);
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventType()).isEqualTo(EventType.SENT_TO_IO);
+        assertThat(outcomeCaptor.getValue().getIoMessageId()).isEqualTo("IO-MSG-IDEM-001");
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenWebhookOutcomesAlreadyAcquired_leavesStatusAndRankUnchanged() throws Exception {
+        MessageSendRequest request = buildRequestForService("INT-IDEM-002", "SVC-WEBHOOK-ACTIVE");
+        IOConnectorRequestEntity entity = buildEntityForService("INT-IDEM-002", "SVC-WEBHOOK-ACTIVE");
+        entity.setIoMessageId("IO-MSG-IDEM-002");
+        entity.setStatus(EventType.READ.name());
+        entity.setStatusRank(EventType.READ.getProgressionRank());
+        entity.setOutcomeSource(OutcomeSource.WEBHOOK.name());
+        entity.setReachedTypes(Set.of(EventType.DELIVERED_TO_USER.name(), EventType.READ.name()));
+        entity.setEventList(List.of(
+                IOConnectorRequestEntity.Event.builder().eventDate(Instant.now().toString())
+                        .status(EventType.SENT_TO_IO.name()).build(),
+                IOConnectorRequestEntity.Event.builder().eventDate(Instant.now().toString())
+                        .status(EventType.DELIVERED_TO_USER.name()).build(),
+                IOConnectorRequestEntity.Event.builder().eventDate(Instant.now().toString())
+                        .status(EventType.READ.name()).build()));
+        dao.save(entity);
+        IOConnectorRequestEntity before = dao.findById("INT-IDEM-002").orElseThrow();
+
+        sendWorker.process(buildMessage(request, enqueueAndReceive(request)), acknowledgement);
+
+        IOConnectorRequestEntity after = dao.findById("INT-IDEM-002").orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(EventType.READ.name());
+        assertThat(after.getStatusRank()).isEqualTo(EventType.READ.getProgressionRank());
+        assertThat(after).isEqualTo(before);
+        verify(ioService, never()).sendMessage(any(), any());
+        assertThat(pollingMessagesCount("INT-IDEM-002")).isZero();
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventType()).isEqualTo(EventType.SENT_TO_IO);
+        assertThat(outcomeCaptor.getValue().getIoMessageId()).isEqualTo("IO-MSG-IDEM-002");
+        verify(acknowledgement).acknowledge();
     }
 
     private LimitedProfile buildNotAllowedProfile() {

@@ -15,6 +15,9 @@ import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
 import it.pagopa.pn.ioconnector.model.OutcomePollingRequest;
+import it.pagopa.pn.ioconnector.model.OutcomeSource;
+import it.pagopa.pn.ioconnector.config.IoServiceConfiguration;
+import it.pagopa.pn.ioconnector.config.IoServiceConfigurationResolver;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProfile;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.io.IOService;
@@ -45,6 +48,7 @@ import it.pagopa.pn.ioconnector.utils.LogEventCaptor;
 import it.pagopa.pn.ioconnector.utils.MdcTestSupport;
 import ch.qos.logback.classic.Level;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.slf4j.MDC;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeNameForSends;
 import java.util.Map;
@@ -56,9 +60,12 @@ import static it.pagopa.pn.ioconnector.utils.LogUtils.SEND_WORKER_PROCESS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -71,12 +78,91 @@ class SendWorkerTest {
     @Mock private EventBridgeProducer eventBridgeProducer;
     @Mock private SqsClient sqsClient;
     @Mock private PnIoConnectorConfig config;
+    @Mock private IoServiceConfigurationResolver ioServiceConfigurationResolver;
     @Mock private Acknowledgement acknowledgement;
     @Spy  private ObjectMapper objectMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     @InjectMocks private SendWorker sendWorker;
+
+    private static final String SENT_TO_IO_EVENT_DATE = "2026-12-01T10:00:00Z";
+
+    private void verifyClosedWith(String requestId, EventType expectedType) {
+        ArgumentCaptor<IOConnectorRequestEntity.Event> eventCaptor =
+                ArgumentCaptor.forClass(IOConnectorRequestEntity.Event.class);
+        verify(dao).closeWithStatus(eq(requestId), eq(expectedType), eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getStatus()).isEqualTo(expectedType.name());
+        assertThat(eventCaptor.getValue().getEventDate()).isNotNull();
+        verify(dao, never()).update(any());
+        verify(dao, never()).saveSentToIo(any(), any(), any(), any());
+    }
+
+    private void verifySentToIo(String requestId, String ioMessageId, OutcomeSource expectedSource) {
+        ArgumentCaptor<IOConnectorRequestEntity.Event> eventCaptor =
+                ArgumentCaptor.forClass(IOConnectorRequestEntity.Event.class);
+        verify(dao).saveSentToIo(eq(requestId), eq(ioMessageId), eq(expectedSource), eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
+        assertThat(eventCaptor.getValue().getEventDate()).isNotNull();
+        verify(dao, never()).update(any());
+        verify(dao, never()).closeWithStatus(any(), any(), any());
+    }
+
+    @BeforeEach
+    void stubDefaults() {
+        stubWebhookEnabled(false);
+        lenient().when(dao.saveSentToIo(any(), any(), any(), any())).thenReturn(true);
+        lenient().when(dao.closeWithStatus(any(), any(), any())).thenReturn(true);
+    }
+
+    private void stubWebhookEnabled(boolean enabled) {
+        lenient().when(ioServiceConfigurationResolver.isServiceConfigured(anyString())).thenReturn(true);
+        lenient().when(ioServiceConfigurationResolver.getConfiguration(anyString()))
+                .thenReturn(new IoServiceConfiguration("cfg-1", "12345678910", enabled));
+    }
+
+    private void stubSendOnly(MessageSendRequest request) {
+        when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
+        when(ioService.getServiceUseKey(request.getSenderServiceId())).thenReturn("api-key");
+        when(ioService.checkUserProfile(REAL_TAX_ID, "api-key")).thenReturn(new LimitedProfile().senderAllowed(true));
+        when(ioService.sendMessage(eq(request), eq("api-key"))).thenReturn("IO-MSG-001");
+    }
+
+    private void stubPollingQueue() {
+        when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
+        when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
+                .thenReturn(GetQueueUrlResponse.builder().queueUrl("https://sqs/polling-queue").build());
+        when(sqsClient.sendMessage(any(SendMessageRequest.class))).thenReturn(SendMessageResponse.builder().build());
+    }
+
+    private IOConnectorRequestEntity alreadySentRecord(String outcomeSource) {
+        return IOConnectorRequestEntity.builder()
+                .requestId("REQ-001")
+                .ioMessageId("IO-MSG-EXISTING")
+                .status(EventType.SENT_TO_IO.name())
+                .outcomeSource(outcomeSource)
+                .eventList(List.of(IOConnectorRequestEntity.Event.builder()
+                        .eventDate(SENT_TO_IO_EVENT_DATE)
+                        .status(EventType.SENT_TO_IO.name())
+                        .build()))
+                .build();
+    }
+
+    private void verifyNoRecordWrites() {
+        verify(dao, never()).update(any());
+        verify(dao, never()).saveSentToIo(any(), any(), any(), any());
+        verify(dao, never()).closeWithStatus(any(), any(), any());
+    }
+
+    private void verifyRepublishedSentToIo() {
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventType()).isEqualTo(EventType.SENT_TO_IO);
+        assertThat(outcomeCaptor.getValue().getRequestId()).isEqualTo("REQ-001");
+        assertThat(outcomeCaptor.getValue().getXPagopaIoConCxId()).isEqualTo("pn-delivery-push");
+        assertThat(outcomeCaptor.getValue().getIoMessageId()).isEqualTo("IO-MSG-EXISTING");
+        assertThat(outcomeCaptor.getValue().getEventTimestamp()).isEqualTo(Instant.parse(SENT_TO_IO_EVENT_DATE));
+    }
 
     @Test
     void senderNotAllowed_whenProfileReturnsFalse() {
@@ -90,11 +176,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.SENDER_NOT_ALLOWED.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.SENDER_NOT_ALLOWED.name());
+        verifyClosedWith(request.getRequestId(), EventType.SENDER_NOT_ALLOWED);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -121,12 +203,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
-        assertThat(entityCaptor.getValue().getIoMessageId()).isEqualTo("IO-MSG-001");
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
+        verifySentToIo(request.getRequestId(), "IO-MSG-001", OutcomeSource.POLLING);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -266,11 +343,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
+        verifyClosedWith(request.getRequestId(), EventType.FAILED_TO_SEND);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -334,11 +407,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
+        verifyClosedWith(request.getRequestId(), EventType.FAILED_TO_SEND);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -400,9 +469,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.SENDER_NOT_ALLOWED.name());
+        verifyClosedWith(request.getRequestId(), EventType.SENDER_NOT_ALLOWED);
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
     }
@@ -454,12 +521,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus())
-                .isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         if (EventType.ATTACHMENTS_VALIDATION_FAILED.isNotify()) {
             ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
@@ -483,9 +545,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
@@ -503,12 +563,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus())
-                .isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         if (EventType.ATTACHMENTS_VALIDATION_FAILED.isNotify()) {
             ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
@@ -532,9 +587,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
@@ -551,9 +604,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
@@ -570,9 +621,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
@@ -589,9 +638,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.ATTACHMENTS_VALIDATION_FAILED.name());
+        verifyClosedWith(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED);
 
         verify(ioService, never()).sendMessage(any(), any());
         verify(acknowledgement).acknowledge();
@@ -617,9 +664,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.SENT_TO_IO.name());
+        verifySentToIo(request.getRequestId(), "IO-MSG-001", OutcomeSource.POLLING);
         verify(ioService).sendMessage(eq(request), eq("api-key"));
         verify(acknowledgement).acknowledge();
     }
@@ -635,11 +680,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
+        verifyClosedWith(request.getRequestId(), EventType.FAILED_TO_SEND);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -665,12 +706,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getRequestId()).isEqualTo("REQ-001");
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
+        verifyClosedWith(request.getRequestId(), EventType.FAILED_TO_SEND);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -694,11 +730,7 @@ class SendWorkerTest {
 
         sendWorker.process(message, acknowledgement);
 
-        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
-        verify(dao).update(entityCaptor.capture());
-        assertThat(entityCaptor.getValue().getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
-        assertThat(entityCaptor.getValue().getEventList()).hasSize(1);
-        assertThat(entityCaptor.getValue().getEventList().get(0).getStatus()).isEqualTo(EventType.FAILED_TO_SEND.name());
+        verifyClosedWith(request.getRequestId(), EventType.FAILED_TO_SEND);
 
         ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
         verify(eventBridgeProducer).publish(outcomeCaptor.capture());
@@ -1150,5 +1182,354 @@ class SendWorkerTest {
             assertThat(logs.anyEventContains(REAL_TAX_ID)).isFalse();
             assertThat(logs.events()).allMatch(e -> e.getThrowableProxy() == null);
         }
+    }
+
+    @Test
+    void sendSuccess_whenWebhookEnabled_savesWebhookSourceInSameUpdateAndDoesNotQueuePolling() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        stubWebhookEnabled(true);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verifySentToIo(request.getRequestId(), "IO-MSG-001", OutcomeSource.WEBHOOK);
+        verify(sqsClient, never()).sendMessage(any(SendMessageRequest.class));
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventType()).isEqualTo(EventType.SENT_TO_IO);
+        assertThat(outcomeCaptor.getValue().getIoMessageId()).isEqualTo("IO-MSG-001");
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sendSuccess_whenWebhookDisabled_savesPollingSourceAndQueuesPolling() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        stubPollingQueue();
+        stubWebhookEnabled(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verifySentToIo(request.getRequestId(), "IO-MSG-001", OutcomeSource.POLLING);
+        verify(sqsClient).sendMessage(any(SendMessageRequest.class));
+        verify(eventBridgeProducer).publish(any(OutcomeEvent.class));
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void process_whenRecordAbsentOnConsistentRead_followsNormalPath() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        stubPollingQueue();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(dao).findByIdConsistentRead("REQ-001");
+        verify(ioService).sendMessage(eq(request), eq("api-key"));
+        verifySentToIo("REQ-001", "IO-MSG-001", OutcomeSource.POLLING);
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenIoMessageIdPresentAndWebhookSource_republishesWithoutSendWritesOrPolling() {
+        MessageSendRequest request = buildRequest();
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("WEBHOOK")));
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(ioService, never()).checkUserProfile(any(), any());
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(dataVaultService, never()).deanonymize(any());
+        verifyNoRecordWrites();
+        verifyRepublishedSentToIo();
+        verify(sqsClient, never()).sendMessage(any(SendMessageRequest.class));
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenIoMessageIdPresentAndPollingSource_republishesAndQueuesPollingWithNewDeanonymization() throws Exception {
+        MessageSendRequest request = buildRequest();
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("POLLING")));
+        when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
+        stubPollingQueue();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(ioService, never()).checkUserProfile(any(), any());
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(dataVaultService).deanonymize(TOKEN_TAX_ID);
+        verifyNoRecordWrites();
+        verifyRepublishedSentToIo();
+        ArgumentCaptor<SendMessageRequest> sqsCaptor = ArgumentCaptor.forClass(SendMessageRequest.class);
+        verify(sqsClient).sendMessage(sqsCaptor.capture());
+        OutcomePollingRequest pollingRequest = objectMapper.readValue(
+                sqsCaptor.getValue().messageBody(), OutcomePollingRequest.class);
+        assertThat(pollingRequest.getIoMessageId()).isEqualTo("IO-MSG-EXISTING");
+        assertThat(pollingRequest.getRecipientTaxId()).isEqualTo(REAL_TAX_ID);
+        assertThat(pollingRequest.getRecipientInternalId()).isEqualTo(TOKEN_TAX_ID);
+        assertThat(pollingRequest.getLastKnownStatus()).isEqualTo(EventType.SENT_TO_IO);
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenIoMessageIdPresentAndSourceAbsent_treatsRecordAsPolling() {
+        MessageSendRequest request = buildRequest();
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord(null)));
+        when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
+        stubPollingQueue();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(dataVaultService).deanonymize(TOKEN_TAX_ID);
+        verifyNoRecordWrites();
+        verifyRepublishedSentToIo();
+        verify(sqsClient).sendMessage(any(SendMessageRequest.class));
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenRecordIsPollingButServiceNowWebhookEnabled_usesRecordSourceAndQueuesPolling() {
+        MessageSendRequest request = buildRequest();
+        stubWebhookEnabled(true);
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("POLLING")));
+        when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenReturn(REAL_TAX_ID);
+        stubPollingQueue();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verifyNoRecordWrites();
+        verify(sqsClient).sendMessage(any(SendMessageRequest.class));
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenRecordIsWebhookButServiceNowWebhookDisabled_usesRecordSourceAndDoesNotQueuePolling() {
+        MessageSendRequest request = buildRequest();
+        stubWebhookEnabled(false);
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("WEBHOOK")));
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verifyNoRecordWrites();
+        verify(sqsClient, never()).sendMessage(any(SendMessageRequest.class));
+        verify(ioService, never()).sendMessage(any(), any());
+        verify(acknowledgement).acknowledge();
+    }
+
+    private void verifyNoSentToIoPublished() {
+        verify(eventBridgeProducer, never()).publish(any());
+    }
+
+    @Test
+    void sendSuccess_whenServiceNotConfigured_savesPollingSourceAndQueuesPolling() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        stubPollingQueue();
+        when(ioServiceConfigurationResolver.isServiceConfigured("SVC-001")).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(ioServiceConfigurationResolver, never()).getConfiguration(any());
+        verifySentToIo(request.getRequestId(), "IO-MSG-001", OutcomeSource.POLLING);
+        verify(sqsClient).sendMessage(any(SendMessageRequest.class));
+        verify(eventBridgeProducer).publish(any(OutcomeEvent.class));
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sendSuccess_whenSaveConditionFailsAndRecordIsWebhook_rereadsRecordRepublishesWithoutPolling() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        when(dao.findByIdConsistentRead("REQ-001"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(alreadySentRecord("WEBHOOK")));
+        when(dao.saveSentToIo(any(), any(), any(), any())).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(dao, times(2)).findByIdConsistentRead("REQ-001");
+        verify(dao, never()).update(any());
+        verify(dao, never()).closeWithStatus(any(), any(), any());
+        verifyRepublishedSentToIo();
+        verify(sqsClient, never()).sendMessage(any(SendMessageRequest.class));
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sendSuccess_whenSaveConditionFailsAndRecordIsPolling_rereadsRecordRepublishesAndQueuesPolling() throws Exception {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        stubPollingQueue();
+        when(dao.findByIdConsistentRead("REQ-001"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(alreadySentRecord("POLLING")));
+        when(dao.saveSentToIo(any(), any(), any(), any())).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verifyRepublishedSentToIo();
+        verify(dataVaultService, never()).deanonymize(REAL_TAX_ID);
+        ArgumentCaptor<SendMessageRequest> sqsCaptor = ArgumentCaptor.forClass(SendMessageRequest.class);
+        verify(sqsClient).sendMessage(sqsCaptor.capture());
+        OutcomePollingRequest pollingRequest = objectMapper.readValue(
+                sqsCaptor.getValue().messageBody(), OutcomePollingRequest.class);
+        assertThat(pollingRequest.getIoMessageId()).isEqualTo("IO-MSG-EXISTING");
+        assertThat(pollingRequest.getRecipientTaxId()).isEqualTo(REAL_TAX_ID);
+        assertThat(pollingRequest.getRecipientInternalId()).isEqualTo(TOKEN_TAX_ID);
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void senderNotAllowed_whenCloseConditionFails_doesNotPublishFailureAndAcks() {
+        MessageSendRequest request = buildRequest();
+        stubSenderNotAllowed(request);
+        when(dao.closeWithStatus(any(), any(), any())).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(dao).closeWithStatus(eq("REQ-001"), eq(EventType.SENDER_NOT_ALLOWED), any());
+        verifyNoSentToIoPublished();
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void sendMessage_nonRetryableError_whenCloseConditionFails_doesNotPublishFailureAndAcks() {
+        MessageSendRequest request = buildRequest();
+        stubNonRetryableFailure(request);
+        when(dao.closeWithStatus(any(), any(), any())).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(dao).closeWithStatus(eq("REQ-001"), eq(EventType.FAILED_TO_SEND), any());
+        verifyNoSentToIoPublished();
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void invalidAttachmentFormat_whenCloseConditionFails_doesNotPublishFailureAndAcks() {
+        MessageSendRequest request = buildRequest();
+        request.setAttachments(List.of(MessageSendRequest.Attachment.builder()
+                .id("att-1").fileKey("file.txt").name("file.pdf").build()));
+        when(dao.closeWithStatus(any(), any(), any())).thenReturn(false);
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        verify(dao).closeWithStatus(eq("REQ-001"), eq(EventType.ATTACHMENTS_VALIDATION_FAILED), any());
+        verifyNoSentToIoPublished();
+        verify(acknowledgement).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenDeanonymizeFailsOnPollingSource_doesNotPublishSentToIoNorAck() {
+        MessageSendRequest request = buildRequest();
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("POLLING")));
+        when(dataVaultService.deanonymize(TOKEN_TAX_ID)).thenThrow(new RuntimeException("data vault down"));
+
+        assertThatThrownBy(() -> sendWorker.process(buildMessage(request), acknowledgement))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("data vault down");
+
+        verifyNoSentToIoPublished();
+        verify(sqsClient, never()).sendMessage(any(SendMessageRequest.class));
+        verify(acknowledgement, never()).acknowledge();
+    }
+
+    @Test
+    void redelivery_whenRecordHasSentToIoEvent_republishesWithItsEventDate() {
+        MessageSendRequest request = buildRequest();
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(alreadySentRecord("WEBHOOK")));
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventTimestamp()).isEqualTo(Instant.parse(SENT_TO_IO_EVENT_DATE));
+    }
+
+    @Test
+    void redelivery_whenRecordHasMultipleSentToIoEvents_usesTheLastOne() {
+        MessageSendRequest request = buildRequest();
+        IOConnectorRequestEntity record = alreadySentRecord("WEBHOOK");
+        record.setEventList(List.of(
+                IOConnectorRequestEntity.Event.builder().eventDate("2026-11-01T10:00:00Z")
+                        .status(EventType.SENT_TO_IO.name()).build(),
+                IOConnectorRequestEntity.Event.builder().eventDate("2026-11-02T10:00:00Z")
+                        .status(EventType.READ.name()).build(),
+                IOConnectorRequestEntity.Event.builder().eventDate("2026-11-03T10:00:00Z")
+                        .status(EventType.SENT_TO_IO.name()).build()));
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(record));
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventTimestamp()).isEqualTo(Instant.parse("2026-11-03T10:00:00Z"));
+    }
+
+    @Test
+    void redelivery_whenRecordHasNoSentToIoEvent_republishesWithCurrentInstant() {
+        MessageSendRequest request = buildRequest();
+        IOConnectorRequestEntity record = alreadySentRecord("WEBHOOK");
+        record.setEventList(null);
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(record));
+        Instant before = Instant.now();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventTimestamp()).isBetween(before, Instant.now());
+    }
+
+    @Test
+    void redelivery_whenSentToIoEventDateIsNotReadable_republishesWithCurrentInstant() {
+        MessageSendRequest request = buildRequest();
+        IOConnectorRequestEntity record = alreadySentRecord("WEBHOOK");
+        record.setEventList(List.of(IOConnectorRequestEntity.Event.builder()
+                .eventDate("not-a-date").status(EventType.SENT_TO_IO.name()).build()));
+        when(dao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(record));
+        Instant before = Instant.now();
+
+        sendWorker.process(buildMessage(request), acknowledgement);
+
+        ArgumentCaptor<OutcomeEvent> outcomeCaptor = ArgumentCaptor.forClass(OutcomeEvent.class);
+        verify(eventBridgeProducer).publish(outcomeCaptor.capture());
+        assertThat(outcomeCaptor.getValue().getEventTimestamp()).isBetween(before, Instant.now());
+    }
+
+    @Test
+    void process_twiceWhenFirstRunFailsAfterSave_secondRunDoesNotResendToIo() {
+        MessageSendRequest request = buildRequest();
+        stubSendOnly(request);
+        AtomicReference<IOConnectorRequestEntity> stored = new AtomicReference<>();
+        when(dao.findByIdConsistentRead("REQ-001")).thenAnswer(i -> Optional.ofNullable(stored.get()));
+        when(dao.saveSentToIo(any(), any(), any(), any())).thenAnswer(i -> {
+            stored.set(IOConnectorRequestEntity.builder()
+                    .requestId(i.getArgument(0))
+                    .ioMessageId(i.getArgument(1))
+                    .outcomeSource(((OutcomeSource) i.getArgument(2)).name())
+                    .status(EventType.SENT_TO_IO.name())
+                    .build());
+            return true;
+        });
+        when(config.getSqsPollingQueueName()).thenReturn("pn-io-connector-polling-queue");
+        when(sqsClient.getQueueUrl(any(GetQueueUrlRequest.class)))
+                .thenThrow(new RuntimeException("sqs down"))
+                .thenReturn(GetQueueUrlResponse.builder().queueUrl("https://sqs/polling-queue").build());
+        when(sqsClient.sendMessage(any(SendMessageRequest.class))).thenReturn(SendMessageResponse.builder().build());
+
+        assertThatThrownBy(() -> sendWorker.process(buildMessage(request), acknowledgement))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("sqs down");
+        verify(acknowledgement, never()).acknowledge();
+
+        sendWorker.process(buildMessage(buildRequest()), acknowledgement);
+
+        verify(ioService, times(1)).sendMessage(any(), any());
+        verify(dao, times(1)).saveSentToIo(any(), any(), any(), any());
+        verify(sqsClient).sendMessage(any(SendMessageRequest.class));
+        verify(acknowledgement).acknowledge();
     }
 }

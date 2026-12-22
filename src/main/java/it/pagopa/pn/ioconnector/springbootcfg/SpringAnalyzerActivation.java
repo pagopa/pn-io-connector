@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Metriche CloudWatch sugli invii dei messaggi legali verso IO,
  * replicate da pn-external-registries (stessi nomi e stessa dimensione),
- * e metriche per servizio della ricezione webhook IO (chiamate ricevute e firme rifiutate, dimensione serviceId)
+ * e metriche per servizio della ricezione webhook IO (chiamate ricevute, firme rifiutate ed eventi non correlati, dimensione serviceId)
  */
 @Component
 @CustomLog
@@ -36,12 +36,14 @@ public class SpringAnalyzerActivation extends SpringAnalyzer {
 
     public static final String IO_WEBHOOK_CALLS_RECEIVED = "NumberOfIOWebhookCallsReceived";
     public static final String IO_WEBHOOK_SIGNATURES_REJECTED = "NumberOfIOWebhookSignaturesRejected";
+    public static final String IO_WEBHOOK_EVENTS_NOT_CORRELATED = "NumberOfIOWebhookEventsNotCorrelated";
     public static final String SERVICE_ID_DIMENSION = "serviceId";
     public static final String UNCONFIGURED_SERVICE_ID = "unconfigured";
 
     protected static final Collection<String> BUSINESS_METRICS = List.of(IO_SENT_SUCCESSFULLY, IO_SENT_FAILURE);
 
-    private static final List<String> WEBHOOK_METRICS = List.of(IO_WEBHOOK_CALLS_RECEIVED, IO_WEBHOOK_SIGNATURES_REJECTED);
+    private static final List<String> WEBHOOK_METRICS = List.of(IO_WEBHOOK_CALLS_RECEIVED, IO_WEBHOOK_SIGNATURES_REJECTED,
+            IO_WEBHOOK_EVENTS_NOT_CORRELATED);
 
     private final MeterRegistry meterRegistry;
     private final CloudWatchMetricHandler cloudWatchMetricHandler;
@@ -95,6 +97,10 @@ public class SpringAnalyzerActivation extends SpringAnalyzer {
 
     public void recordWebhookSignatureRejected(String serviceId) {
         this.meterRegistry.counter(IO_WEBHOOK_SIGNATURES_REJECTED, SERVICE_ID_DIMENSION, serviceId).increment();
+    }
+
+    public void recordWebhookEventNotCorrelated(String serviceId) {
+        this.meterRegistry.counter(IO_WEBHOOK_EVENTS_NOT_CORRELATED, SERVICE_ID_DIMENSION, serviceId).increment();
     }
 
     @Override

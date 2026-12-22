@@ -26,6 +26,7 @@ import java.util.stream.IntStream;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.IO_SENT_FAILURE;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.IO_SENT_SUCCESSFULLY;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.IO_WEBHOOK_CALLS_RECEIVED;
+import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.IO_WEBHOOK_EVENTS_NOT_CORRELATED;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.IO_WEBHOOK_SIGNATURES_REJECTED;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.SERVICE_ID_DIMENSION;
 import static it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation.UNCONFIGURED_SERVICE_ID;
@@ -130,6 +131,35 @@ class SpringAnalyzerActivationTest {
 
         assertThat(meterRegistry.find(IO_WEBHOOK_CALLS_RECEIVED).counters()).hasSize(1);
         assertThat(meterRegistry.get(IO_WEBHOOK_CALLS_RECEIVED).tag(SERVICE_ID_DIMENSION, UNCONFIGURED_SERVICE_ID).counter().count()).isEqualTo(50.0);
+    }
+
+    @Test
+    void recordWebhookEventNotCorrelated_perService_incrementsCounterWithServiceIdTag() {
+        analyzer.recordWebhookEventNotCorrelated("SVC-A");
+        analyzer.recordWebhookEventNotCorrelated("SVC-A");
+        analyzer.recordWebhookEventNotCorrelated("SVC-B");
+
+        assertThat(IO_WEBHOOK_EVENTS_NOT_CORRELATED).isEqualTo("NumberOfIOWebhookEventsNotCorrelated");
+        assertThat(meterRegistry.get(IO_WEBHOOK_EVENTS_NOT_CORRELATED).tag(SERVICE_ID_DIMENSION, "SVC-A").counter().count()).isEqualTo(2.0);
+        assertThat(meterRegistry.get(IO_WEBHOOK_EVENTS_NOT_CORRELATED).tag(SERVICE_ID_DIMENSION, "SVC-B").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void scheduledSendWebhookMetrics_notCorrelatedCounter_sentPerServiceWithDifferenceValue() {
+        givenSendSucceeds();
+        meterRegistry.counter(IO_WEBHOOK_EVENTS_NOT_CORRELATED, SERVICE_ID_DIMENSION, "SVC-A").increment(3);
+        meterRegistry.counter(IO_WEBHOOK_EVENTS_NOT_CORRELATED, SERVICE_ID_DIMENSION, "SVC-B").increment();
+        analyzer.scheduledSendWebhookMetrics();
+        meterRegistry.counter(IO_WEBHOOK_EVENTS_NOT_CORRELATED, SERVICE_ID_DIMENSION, "SVC-A").increment(2);
+        analyzer.scheduledSendWebhookMetrics();
+
+        List<Collection<MetricDatum>> batches = sentBatches(2);
+        assertThat(batches.get(0)).hasSize(2);
+        assertThat(datum(batches.get(0), IO_WEBHOOK_EVENTS_NOT_CORRELATED, "SVC-A").value()).isEqualTo(3.0);
+        assertThat(datum(batches.get(0), IO_WEBHOOK_EVENTS_NOT_CORRELATED, "SVC-B").value()).isEqualTo(1.0);
+        assertThat(batches.get(1)).hasSize(1);
+        assertThat(datum(batches.get(1), IO_WEBHOOK_EVENTS_NOT_CORRELATED, "SVC-A").value()).isEqualTo(2.0);
+        assertThat(batches.get(0)).allSatisfy(d -> assertThat(d.dimensions()).hasSize(1));
     }
 
     @Test

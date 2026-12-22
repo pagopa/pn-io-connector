@@ -130,6 +130,7 @@ Resources:
       Parameters:
         QueueName: !Sub '${ProjectName}-io-connector-webhook-events-queue'
         HasDLQ: 'true'
+        MaxReceiveCount: 5
         MessageRetentionPeriod: 1209600
         QueueHasAlarm: 'false'
         AlarmSNSTopicName: !Ref AlarmSNSTopicName

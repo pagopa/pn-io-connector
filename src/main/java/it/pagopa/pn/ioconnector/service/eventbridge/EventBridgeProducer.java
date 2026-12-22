@@ -7,6 +7,7 @@ import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
 
 import static it.pagopa.pn.commons.exceptions.PnExceptionsCodes.ERROR_CODE_PN_GENERIC_ERROR;
+import static it.pagopa.pn.ioconnector.exceptions.PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_EVENTBRIDGE_PUBLISH_ERROR;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,18 @@ public class EventBridgeProducer {
     private final ObjectMapper objectMapper;
 
     public void publish(OutcomeEvent event) {
+        sendToEventBridge(event);
+    }
+
+    public void publishOrThrow(OutcomeEvent event) {
+        PublishResult result = sendToEventBridge(event);
+        if (result.failed()) {
+            throw new PnInternalException("Failed to publish to EventBridge errorCode=" + result.errorCode(),
+                    ERROR_CODE_IOCONNECTOR_EVENTBRIDGE_PUBLISH_ERROR);
+        }
+    }
+
+    private PublishResult sendToEventBridge(OutcomeEvent event) {
         Instant eventTime = event.getEventTimestamp() != null ? event.getEventTimestamp() : Instant.now();
         String detail;
         try {
@@ -55,15 +68,20 @@ public class EventBridgeProducer {
                 ? response.entries().get(0)
                 : null;
         boolean failedEntries = response != null && response.failedEntryCount() != null && response.failedEntryCount() > 0;
-        if (failedEntries || (resultEntry != null && resultEntry.errorCode() != null)) {
+        String errorCode = resultEntry != null ? resultEntry.errorCode() : null;
+        if (failedEntries || errorCode != null) {
             log.error("Failed to publish to EventBridge errorCode={} errorMessage={} requestId={} eventType={}",
-                    resultEntry != null ? resultEntry.errorCode() : null,
+                    errorCode,
                     resultEntry != null ? resultEntry.errorMessage() : null,
                     event.getRequestId(), event.getEventType());
-            return;
+            return new PublishResult(true, errorCode);
         }
         String eventId = resultEntry != null ? resultEntry.eventId() : null;
         log.info("Published to EventBridge eventId={} requestId={} ioMessageId={} eventType={}",
                 eventId, event.getRequestId(), event.getIoMessageId(), event.getEventType());
+        return new PublishResult(false, null);
+    }
+
+    private record PublishResult(boolean failed, String errorCode) {
     }
 }

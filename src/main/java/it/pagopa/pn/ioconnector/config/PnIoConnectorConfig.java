@@ -55,6 +55,8 @@ public class PnIoConnectorConfig {
     private String webhookSecretsName;
     private String serviceConfigurationsParameterName;
     private List<Integer> sendRetryPolicy;
+    private List<Integer> webhookEventRetryPolicy;
+    private int webhookPendingRepublishMinAgeSeconds;
     private int pollingIntervalMins;
     private Long pollingFixedIntervalSeconds;
     private int ioOptinMinDays;

@@ -8,6 +8,7 @@ import io.awspring.cloud.sqs.listener.acknowledgement.Acknowledgement;
 import it.pagopa.pn.commons.exceptions.PnHttpResponseException;
 import it.pagopa.pn.commons.exceptions.PnInternalException;
 import it.pagopa.pn.commons.exceptions.PnRuntimeException;
+import it.pagopa.pn.ioconnector.config.IoServiceConfigurationResolver;
 import it.pagopa.pn.ioconnector.config.PnIoConnectorConfig;
 import it.pagopa.pn.ioconnector.exceptions.PnDataVaultException;
 import it.pagopa.pn.ioconnector.exceptions.PnIoGetProfileException;
@@ -18,6 +19,7 @@ import it.pagopa.pn.ioconnector.model.EventType;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
 import it.pagopa.pn.ioconnector.model.OutcomeEvent;
 import it.pagopa.pn.ioconnector.model.OutcomePollingRequest;
+import it.pagopa.pn.ioconnector.model.OutcomeSource;
 import it.pagopa.pn.ioconnector.generated.openapi.msclient.io.v1.dto.LimitedProfile;
 import it.pagopa.pn.ioconnector.service.DataVaultService;
 import it.pagopa.pn.ioconnector.service.io.IOService;
@@ -36,7 +38,7 @@ import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -60,6 +62,7 @@ public class SendWorker {
     private final SqsClient sqsClient;
     private final PnIoConnectorConfig config;
     private final ObjectMapper objectMapper;
+    private final IoServiceConfigurationResolver ioServiceConfigurationResolver;
 
     @SqsListener(value = "${pn.io-connector.sqs-send-queue-name}")
     public void process(Message<MessageSendRequest> message, Acknowledgement acknowledgement) {
@@ -87,6 +90,12 @@ public class SendWorker {
         String receiptHandle = (String) message.getHeaders().get("Sqs_ReceiptHandle");
         String recipientInternalId = request.getRecipientTaxId();
 
+        IOConnectorRequestEntity existing = dao.findByIdConsistentRead(request.getRequestId()).orElse(null);
+        if (existing != null && StringUtils.hasText(existing.getIoMessageId())) {
+            handleRedelivery(request, existing, recipientInternalId, acknowledgement);
+            return;
+        }
+
         String apiKey = ioService.getServiceUseKey(request.getSenderServiceId());
 
         log.logChecking(CHECK_ATTACHMENTS);
@@ -99,6 +108,7 @@ public class SendWorker {
         log.logCheckingOutcome(CHECK_ATTACHMENTS, true);
 
         String ioMessageId;
+        OutcomeSource outcomeSource;
         try {
             String taxId = dataVaultService.deanonymize(request.getRecipientTaxId());
             LimitedProfile profile = ioService.checkUserProfile(taxId, apiKey);
@@ -113,6 +123,7 @@ public class SendWorker {
             log.logCheckingOutcome(CHECK_SENDER_ALLOWED, true);
             MessageSendRequest requestToSend = message.getPayload();
             requestToSend.setRecipientTaxId(taxId);
+            outcomeSource = resolveOutcomeSource(request.getSenderServiceId());
             ioMessageId = ioService.sendMessage(requestToSend, apiKey);
         } catch (PnHttpResponseException | PnDataVaultException | PnIoGetProfileException ex) {
             int statusCode = resolveStatusCode(ex);
@@ -156,13 +167,68 @@ public class SendWorker {
         }
         IoConnectorMDCUtils.putIoMessageId(ioMessageId);
 
-        dao.update(IOConnectorRequestEntity.builder()
-                .requestId(request.getRequestId())
-                .ioMessageId(ioMessageId)
-                .status(EventType.SENT_TO_IO.name())
-                .eventList(appendEvent(request.getRequestId(), EventType.SENT_TO_IO))
-                .build());
+        if (!dao.saveSentToIo(request.getRequestId(), ioMessageId, outcomeSource, buildEvent(EventType.SENT_TO_IO))) {
+            log.warn("ioMessageId already saved by a concurrent execution for requestId={}", request.getRequestId());
+            IOConnectorRequestEntity saved = dao.findByIdConsistentRead(request.getRequestId())
+                    .orElseThrow(() -> new PnInternalException("Request not found after conditional save failure",
+                            ERROR_CODE_PN_GENERIC_ERROR));
+            handleRedelivery(request, saved, recipientInternalId, acknowledgement);
+            return;
+        }
 
+        publishSentToIo(request, ioMessageId, Instant.now());
+
+        if (outcomeSource == OutcomeSource.POLLING) {
+            publishPollingRequest(request, ioMessageId, recipientInternalId);
+        }
+        acknowledgement.acknowledge();
+        log.logEndingProcess(SEND_WORKER_PROCESS);
+    }
+
+    private OutcomeSource resolveOutcomeSource(String serviceId) {
+        boolean webhookEnabled = ioServiceConfigurationResolver.isServiceConfigured(serviceId)
+                && ioServiceConfigurationResolver.getConfiguration(serviceId).webhookEnabled();
+        return webhookEnabled ? OutcomeSource.WEBHOOK : OutcomeSource.POLLING;
+    }
+
+    private void handleRedelivery(MessageSendRequest request, IOConnectorRequestEntity existing,
+                                  String recipientInternalId, Acknowledgement acknowledgement) {
+        String ioMessageId = existing.getIoMessageId();
+        IoConnectorMDCUtils.putIoMessageId(ioMessageId);
+        log.info("Message already sent to IO for requestId={}, skipping send", request.getRequestId());
+        boolean polling = existing.effectiveOutcomeSource() == OutcomeSource.POLLING;
+        if (polling) {
+            request.setRecipientTaxId(dataVaultService.deanonymize(recipientInternalId));
+        }
+        publishSentToIo(request, ioMessageId, resolveSentToIoTimestamp(existing));
+        if (polling) {
+            publishPollingRequest(request, ioMessageId, recipientInternalId);
+        }
+        acknowledgement.acknowledge();
+        log.logEndingProcess(SEND_WORKER_PROCESS);
+    }
+
+    private Instant resolveSentToIoTimestamp(IOConnectorRequestEntity record) {
+        if (record.getEventList() == null) {
+            return Instant.now();
+        }
+        return record.getEventList().stream()
+                .filter(e -> EventType.SENT_TO_IO.name().equals(e.getStatus()))
+                .reduce((first, second) -> second)
+                .map(IOConnectorRequestEntity.Event::getEventDate)
+                .map(this::parseInstantOrNull)
+                .orElseGet(Instant::now);
+    }
+
+    private Instant parseInstantOrNull(String value) {
+        try {
+            return Instant.parse(value);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private void publishSentToIo(MessageSendRequest request, String ioMessageId, Instant eventTimestamp) {
         if (EventType.SENT_TO_IO.isNotify()) {
             OutcomeEvent outcomeEvent = OutcomeEvent.builder()
                     .requestId(request.getRequestId())
@@ -170,14 +236,10 @@ public class SendWorker {
                     .ioMessageId(ioMessageId)
                     .noticeCode(extractNoticeCode(request))
                     .eventType(EventType.SENT_TO_IO)
-                    .eventTimestamp(Instant.now())
+                    .eventTimestamp(eventTimestamp)
                     .build();
             eventBridgeProducer.publish(outcomeEvent);
         }
-
-        publishPollingRequest(request, ioMessageId, recipientInternalId);
-        acknowledgement.acknowledge();
-        log.logEndingProcess(SEND_WORKER_PROCESS);
     }
 
     private void publishPollingRequest(MessageSendRequest request, String ioMessageId, String recipientInternalId) {
@@ -232,16 +294,11 @@ public class SendWorker {
         return request.getPaymentData() != null ? request.getPaymentData().getNoticeCode() : null;
     }
 
-    private List<IOConnectorRequestEntity.Event> appendEvent(String requestId, EventType eventType) {
-        List<IOConnectorRequestEntity.Event> events = new ArrayList<>();
-        dao.findByIdConsistentRead(requestId).ifPresent(e -> {
-            if (e.getEventList() != null) events.addAll(e.getEventList());
-        });
-        events.add(IOConnectorRequestEntity.Event.builder()
+    private IOConnectorRequestEntity.Event buildEvent(EventType eventType) {
+        return IOConnectorRequestEntity.Event.builder()
                 .eventDate(Instant.now().toString())
                 .status(eventType.name())
-                .build());
-        return events;
+                .build();
     }
 
     private boolean isAttachmentFormatValid(MessageSendRequest request) {
@@ -265,11 +322,9 @@ public class SendWorker {
     private void handleInvalidAttachmentFormat(MessageSendRequest request) {
         log.logCheckingOutcome(CHECK_ATTACHMENTS, false,
                 "invalid attachment format for requestId=" + request.getRequestId());
-        dao.update(IOConnectorRequestEntity.builder()
-                .requestId(request.getRequestId())
-                .status(EventType.ATTACHMENTS_VALIDATION_FAILED.name())
-                .eventList(appendEvent(request.getRequestId(), EventType.ATTACHMENTS_VALIDATION_FAILED))
-                .build());
+        if (!closeRequest(request, EventType.ATTACHMENTS_VALIDATION_FAILED)) {
+            return;
+        }
 
         if (EventType.ATTACHMENTS_VALIDATION_FAILED.isNotify()) {
             OutcomeEvent outcomeEvent = OutcomeEvent.builder()
@@ -283,6 +338,15 @@ public class SendWorker {
         }
     }
 
+    private boolean closeRequest(MessageSendRequest request, EventType status) {
+        boolean closed = dao.closeWithStatus(request.getRequestId(), status, buildEvent(status));
+        if (!closed) {
+            log.warn("Request already sent to IO, closing with status={} skipped for requestId={}",
+                    status, request.getRequestId());
+        }
+        return closed;
+    }
+
     private boolean isRetryable(int statusCode) {
         return statusCode == 429 || statusCode >= 500;
     }
@@ -293,20 +357,16 @@ public class SendWorker {
     }
 
     private void handleSenderNotAllowed(MessageSendRequest request) {
-        dao.update(IOConnectorRequestEntity.builder()
-                .requestId(request.getRequestId())
-                .status(EventType.SENDER_NOT_ALLOWED.name())
-                .eventList(appendEvent(request.getRequestId(), EventType.SENDER_NOT_ALLOWED))
-                .build());
-
-        OutcomeEvent outcomeEvent = OutcomeEvent.builder()
-                .requestId(request.getRequestId())
-                .xPagopaIoConCxId(request.getXPagopaIoConCxId())
-                .noticeCode(extractNoticeCode(request))
-                .eventType(EventType.SENDER_NOT_ALLOWED)
-                .eventTimestamp(Instant.now())
-                .build();
-        eventBridgeProducer.publish(outcomeEvent);
+        if (closeRequest(request, EventType.SENDER_NOT_ALLOWED)) {
+            OutcomeEvent outcomeEvent = OutcomeEvent.builder()
+                    .requestId(request.getRequestId())
+                    .xPagopaIoConCxId(request.getXPagopaIoConCxId())
+                    .noticeCode(extractNoticeCode(request))
+                    .eventType(EventType.SENDER_NOT_ALLOWED)
+                    .eventTimestamp(Instant.now())
+                    .build();
+            eventBridgeProducer.publish(outcomeEvent);
+        }
 
         log.logCheckingOutcome(CHECK_SENDER_ALLOWED, false,
                 "sender not allowed for requestId=" + request.getRequestId() + " iun=" + request.getIun());
@@ -331,11 +391,9 @@ public class SendWorker {
     }
 
     private void markFailedToSend(MessageSendRequest request, String errorDetail) {
-        dao.update(IOConnectorRequestEntity.builder()
-                .requestId(request.getRequestId())
-                .status(EventType.FAILED_TO_SEND.name())
-                .eventList(appendEvent(request.getRequestId(), EventType.FAILED_TO_SEND))
-                .build());
+        if (!closeRequest(request, EventType.FAILED_TO_SEND)) {
+            return;
+        }
 
         if (EventType.FAILED_TO_SEND.isNotify()) {
             OutcomeEvent outcomeEvent = OutcomeEvent.builder()
