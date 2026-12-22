@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -146,5 +147,52 @@ class IOConnectorRequestDaoTest {
         assertThat(fromDb.get().getSubject()).isEqualTo("Test subject");
         assertThat(fromDb.get().getSenderServiceId()).isEqualTo("SVC-001");
         assertThat(fromDb.get().getIoMessageId()).isNull();
+    }
+
+    @Test
+    void save_WhenPaymentsDataPresent_ThenRoundTripPreservesItemsAndOrder() {
+        IOConnectorRequestEntity entity = buildEntity("REQ-PDATA-001");
+        entity.setPaymentsData(List.of(
+                paymentsDataItem(1500, "01234567890", "302000100440009424"),
+                paymentsDataItem(2500, "09876543210", "302000100440009425")));
+        dao.save(entity);
+
+        Optional<IOConnectorRequestEntity> fromDb = dao.findById("REQ-PDATA-001");
+        assertThat(fromDb).isPresent();
+        assertThat(fromDb.get().getPaymentsData()).containsExactly(
+                paymentsDataItem(1500, "01234567890", "302000100440009424"),
+                paymentsDataItem(2500, "09876543210", "302000100440009425"));
+    }
+
+    @Test
+    void save_WhenPaymentsDataAbsent_ThenReadBackAsNull() {
+        dao.save(buildEntity("REQ-PDATA-002"));
+
+        Optional<IOConnectorRequestEntity> fromDb = dao.findById("REQ-PDATA-002");
+        assertThat(fromDb).isPresent();
+        assertThat(fromDb.get().getPaymentsData()).isNull();
+    }
+
+    @Test
+    void update_WhenIgnoreNulls_ThenPaymentsDataNotOverwritten() {
+        IOConnectorRequestEntity entity = buildEntity("REQ-PDATA-003");
+        entity.setPaymentsData(List.of(paymentsDataItem(1500, "01234567890", "302000100440009424")));
+        dao.save(entity);
+
+        dao.update(IOConnectorRequestEntity.builder()
+                .requestId("REQ-PDATA-003")
+                .status("SENT_TO_IO")
+                .build());
+
+        Optional<IOConnectorRequestEntity> fromDb = dao.findById("REQ-PDATA-003");
+        assertThat(fromDb).isPresent();
+        assertThat(fromDb.get().getStatus()).isEqualTo("SENT_TO_IO");
+        assertThat(fromDb.get().getPaymentsData()).containsExactly(
+                paymentsDataItem(1500, "01234567890", "302000100440009424"));
+    }
+
+    private static IOConnectorRequestEntity.PaymentsDataItem paymentsDataItem(int amount, String creditorTaxId, String noticeCode) {
+        return IOConnectorRequestEntity.PaymentsDataItem.builder()
+                .amount(amount).creditorTaxId(creditorTaxId).noticeCode(noticeCode).build();
     }
 }

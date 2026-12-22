@@ -100,6 +100,7 @@ public class MessageService {
                         creditorTaxId(request.getPaymentData().getCreditorTaxId()).
                         invalidAfterDueDate(request.getPaymentData().getInvalidAfterDueDate()).
                         build() : null)
+                .paymentsData(toSqsPaymentsData(request.getPaymentsData()))
                 .pollingMaxDate(Instant.now().plus(pollingMaxMins, ChronoUnit.MINUTES))
                 .createdAt(Instant.now())
                 .build();
@@ -177,7 +178,47 @@ public class MessageService {
             && Objects.equals(request.getMarkdown(), entity.getMarkdown())
             && Objects.equals(request.getSensitiveContent(), entity.getSensitiveContent())
             && isSameAttachments(request.getAttachments(), entity.getAttachments())
-            && isSamePaymentData(request.getPaymentData(), entity.getPaymentData());
+            && isSamePaymentData(request.getPaymentData(), entity.getPaymentData())
+            && isSamePaymentsData(request.getPaymentsData(), entity.getPaymentsData());
+    }
+
+    private boolean isSamePaymentsData(List<PaymentsDataItem> requestItems,
+                                       List<IOConnectorRequestEntity.PaymentsDataItem> entityItems) {
+        if (requestItems == null && entityItems == null) return true;
+        if (requestItems == null || entityItems == null) return false;
+        if (requestItems.size() != entityItems.size()) return false;
+        for (int i = 0; i < requestItems.size(); i++) {
+            PaymentsDataItem req = requestItems.get(i);
+            IOConnectorRequestEntity.PaymentsDataItem ent = entityItems.get(i);
+            if (!Objects.equals(req.getAmount(), ent.getAmount())
+                    || !Objects.equals(req.getNoticeCode(), ent.getNoticeCode())
+                    || !Objects.equals(req.getCreditorTaxId(), ent.getCreditorTaxId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private List<MessageSendRequest.PaymentsDataItem> toSqsPaymentsData(List<PaymentsDataItem> items) {
+        if (items == null) return null;
+        return items.stream()
+                .map(i -> MessageSendRequest.PaymentsDataItem.builder()
+                        .amount(i.getAmount())
+                        .noticeCode(i.getNoticeCode())
+                        .creditorTaxId(i.getCreditorTaxId())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    private List<IOConnectorRequestEntity.PaymentsDataItem> toEntityPaymentsData(List<MessageSendRequest.PaymentsDataItem> items) {
+        if (items == null) return null;
+        return items.stream()
+                .map(i -> IOConnectorRequestEntity.PaymentsDataItem.builder()
+                        .amount(i.getAmount())
+                        .noticeCode(i.getNoticeCode())
+                        .creditorTaxId(i.getCreditorTaxId())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private boolean isSameAttachments(List<Attachment> requestAttachments,
@@ -224,6 +265,7 @@ public class MessageService {
                         .invalidAfterDueDate(sqsMsg.getPaymentData().getInvalidAfterDueDate())
                         .build()
                         : null)
+                .paymentsData(toEntityPaymentsData(sqsMsg.getPaymentsData()))
                 .attachments(sqsMsg.getAttachments() != null
                     ? sqsMsg.getAttachments().stream()
                         .map(a -> IOConnectorRequestEntity.Attachment.builder()
