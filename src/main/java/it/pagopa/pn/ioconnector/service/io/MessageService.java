@@ -7,10 +7,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,6 +31,7 @@ import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.Attachment;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageRequest;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.MessageResponse;
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentData;
+import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentsDataItem;
 import it.pagopa.pn.ioconnector.middleware.db.IOConnectorRequestDao;
 import it.pagopa.pn.ioconnector.middleware.db.entities.IOConnectorRequestEntity;
 import it.pagopa.pn.ioconnector.model.MessageSendRequest;
@@ -53,6 +56,7 @@ public class MessageService {
         Map<String, String> previousMdc = IoConnectorMDCUtils.addToContext(mdcEntries);
         log.logStartingProcess(HANDLE_SEND_REQUEST);
         try {
+            validatePayments(request);
             Optional<IOConnectorRequestEntity> existing = requestDao.findByIdConsistentRead(request.getRequestId());
             if (existing.isPresent()) {
                 if (isSamePayload(cxId, request, existing.get())) {
@@ -131,6 +135,38 @@ public class MessageService {
             IoConnectorMDCUtils.restoreContext(previousMdc);
         }
     }
+
+    private void validatePayments(MessageRequest request) {
+        List<PaymentsDataItem> paymentsData = request.getPaymentsData();
+        if (paymentsData == null) {
+            return;
+        }
+        if (request.getPaymentData() != null) {
+            throw new PnRuntimeException(
+                "Invalid payment data",
+                "paymentData and paymentsData cannot be set together",
+                HttpStatus.BAD_REQUEST.value(),
+                PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PAYMENT_DATA_CONFLICT,
+                "paymentsData",
+                "paymentData and paymentsData are mutually exclusive"
+            );
+        }
+        Set<PaymentKey> keys = new HashSet<>();
+        for (PaymentsDataItem item : paymentsData) {
+            if (!keys.add(new PaymentKey(item.getCreditorTaxId(), item.getNoticeCode()))) {
+                throw new PnRuntimeException(
+                    "Invalid payment data",
+                    "Duplicated payment notice in paymentsData",
+                    HttpStatus.BAD_REQUEST.value(),
+                    PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_DUPLICATED_PAYMENTS_DATA,
+                    "paymentsData",
+                    "Duplicated notice: noticeCode=" + item.getNoticeCode()
+                );
+            }
+        }
+    }
+
+    private record PaymentKey(String creditorTaxId, String noticeCode) {}
 
     private boolean isSamePayload(String cxId, MessageRequest request, IOConnectorRequestEntity entity) {
         return Objects.equals(cxId, entity.getXPagopaIoConCxId())

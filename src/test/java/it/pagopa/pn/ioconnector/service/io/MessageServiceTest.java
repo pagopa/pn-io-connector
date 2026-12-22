@@ -20,6 +20,8 @@ import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.GetQueueUrlResponse;
 
 import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentData;
+import it.pagopa.pn.ioconnector.generated.openapi.server.v1.dto.PaymentsDataItem;
+import it.pagopa.pn.ioconnector.exceptions.PnIoConnectorExceptionCodes;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -44,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -59,7 +62,7 @@ class MessageServiceTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        when(requestDao.findByIdConsistentRead(any())).thenReturn(Optional.empty());
+        lenient().when(requestDao.findByIdConsistentRead(any())).thenReturn(Optional.empty());
         lenient().when(sqsClient.getQueueUrl(any(java.util.function.Consumer.class)))
                 .thenReturn(GetQueueUrlResponse.builder().queueUrl("http://localhost:4566/queue/pn-io-connector-send-queue").build());
         lenient().when(objectMapper.writeValueAsString(any())).thenReturn("{}");
@@ -315,6 +318,97 @@ class MessageServiceTest {
         verify(objectMapper).writeValueAsString(sqsMsgCaptor.capture());
         assertThat(sqsMsgCaptor.getValue().getPollingMaxDate())
                 .isBetween(before.plus(1440, ChronoUnit.MINUTES), after.plus(1440, ChronoUnit.MINUTES));
+    }
+
+
+    @Test
+    void handleSendRequest_paymentDataAndPaymentsDataTogether_throws400() {
+        MessageRequest request = buildRequest()
+                .paymentData(new PaymentData().amount(1500).noticeCode(NOTICE_1).creditorTaxId(CREDITOR_1))
+                .paymentsData(List.of(paymentsDataItem(CREDITOR_1, NOTICE_2)));
+
+        assertBadRequest(request, PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PAYMENT_DATA_CONFLICT);
+    }
+
+    @Test
+    void handleSendRequest_duplicatedPaymentsData_throws400() {
+        MessageRequest request = buildRequest()
+                .paymentsData(List.of(
+                        paymentsDataItem(CREDITOR_1, NOTICE_1),
+                        paymentsDataItem(CREDITOR_2, NOTICE_2),
+                        paymentsDataItem(CREDITOR_1, NOTICE_1)));
+
+        assertBadRequest(request, PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_DUPLICATED_PAYMENTS_DATA);
+    }
+
+    @Test
+    void handleSendRequest_duplicatedPaymentsDataWithDifferentAmount_throws400() {
+        MessageRequest request = buildRequest()
+                .paymentsData(List.of(
+                        paymentsDataItem(CREDITOR_1, NOTICE_1).amount(100),
+                        paymentsDataItem(CREDITOR_1, NOTICE_1).amount(200)));
+
+        assertBadRequest(request, PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_DUPLICATED_PAYMENTS_DATA);
+    }
+
+    @Test
+    void handleSendRequest_sameNoticeCodeDifferentCreditor_accepted() {
+        MessageRequest request = buildRequest()
+                .paymentsData(List.of(
+                        paymentsDataItem(CREDITOR_1, NOTICE_1),
+                        paymentsDataItem(CREDITOR_2, NOTICE_1)));
+
+        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isPresent();
+    }
+
+    @Test
+    void handleSendRequest_singlePaymentsDataItem_accepted() {
+        MessageRequest request = buildRequest()
+                .paymentsData(List.of(paymentsDataItem(CREDITOR_1, NOTICE_1)));
+
+        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isPresent();
+    }
+
+    @Test
+    void handleSendRequest_onlyPaymentData_accepted() {
+        MessageRequest request = buildRequest()
+                .paymentData(new PaymentData().amount(1500).noticeCode(NOTICE_1).creditorTaxId(CREDITOR_1));
+
+        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isPresent();
+    }
+
+    @Test
+    void handleSendRequest_invalidPaymentsDataOnDuplicatedRequestId_throws400NotIdempotencyOutcome() {
+        MessageRequest request = buildRequest()
+                .paymentData(new PaymentData().amount(1500).noticeCode(NOTICE_1).creditorTaxId(CREDITOR_1))
+                .paymentsData(List.of(paymentsDataItem(CREDITOR_1, NOTICE_2)));
+        lenient().when(requestDao.findByIdConsistentRead("REQ-001"))
+                .thenReturn(Optional.of(IOConnectorRequestEntity.builder().requestId("REQ-001").build()));
+
+        assertBadRequest(request, PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PAYMENT_DATA_CONFLICT);
+    }
+
+    private static final String CREDITOR_1 = "01234567890";
+    private static final String CREDITOR_2 = "09876543210";
+    private static final String NOTICE_1 = "302000100440009424";
+    private static final String NOTICE_2 = "302000100440009425";
+
+    private static PaymentsDataItem paymentsDataItem(String creditorTaxId, String noticeCode) {
+        return new PaymentsDataItem().amount(1500).creditorTaxId(creditorTaxId).noticeCode(noticeCode);
+    }
+
+    private void assertBadRequest(MessageRequest request, String errorCode) {
+        assertThatThrownBy(() -> messageService.handleSendRequest("pn-delivery-push", request))
+                .isInstanceOf(PnRuntimeException.class)
+                .satisfies(ex -> {
+                    PnRuntimeException pnEx = (PnRuntimeException) ex;
+                    assertThat(pnEx.getStatus()).isEqualTo(400);
+                    assertThat(pnEx.getProblem().getErrors())
+                            .anySatisfy(err -> assertThat(err.getCode()).isEqualTo(errorCode));
+                });
+        verify(requestDao, never()).findByIdConsistentRead(any());
+        verify(requestDao, never()).save(any());
+        verify(sqsClient, never()).sendMessage(any(Consumer.class));
     }
 
     private MessageRequest buildRequest() {
