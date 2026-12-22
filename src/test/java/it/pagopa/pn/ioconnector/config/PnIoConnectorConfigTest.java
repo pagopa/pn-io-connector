@@ -1,79 +1,58 @@
 package it.pagopa.pn.ioconnector.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import it.pagopa.pn.commons.exceptions.PnInternalException;
-import it.pagopa.pn.ioconnector.exceptions.PnIoConnectorExceptionCodes;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
+import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest;
+import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueResponse;
 import software.amazon.awssdk.services.ssm.SsmClient;
 import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
 import software.amazon.awssdk.services.ssm.model.GetParameterResponse;
 import software.amazon.awssdk.services.ssm.model.Parameter;
-import software.amazon.awssdk.services.ssm.model.ParameterNotFoundException;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class PnIoConnectorConfigTest {
 
     private static final String PARAMETER_NAME = "IoConnectorServiceConfiguration";
+    private static final String SECRET_NAME = "Pn-IO-Connector-Webhook-Secrets";
 
     @Mock private SsmClient ssmClient;
+    @Mock private SecretsManagerClient secretsManagerClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private PnIoConnectorConfig config;
 
-    @BeforeEach
-    void setUp() {
-        config = new PnIoConnectorConfig();
+    @Test
+    void ioServiceConfigurationCache_passesConfiguredNamesToAwsClientsAndFeedsResolver() {
+        PnIoConnectorConfig config = new PnIoConnectorConfig();
         config.setServiceConfigurationsParameterName(PARAMETER_NAME);
-    }
-
-    @Test
-    void ioServiceConfigurationResolver_parsesParameterValue() {
-        stubParameterValue("{\"SVC-001\":{\"configurationId\":\"CONF-001\",\"organizationFiscalCode\":\"12345678910\"},"
-                + "\"SVC-002\":{\"configurationId\":\"CONF-002\",\"organizationFiscalCode\":\"00987654321\"}}");
-
-        IoServiceConfigurationResolver resolver = config.ioServiceConfigurationResolver(ssmClient, objectMapper);
-
-        assertThat(resolver.getConfiguration("SVC-001"))
-                .isEqualTo(new IoServiceConfiguration("CONF-001", "12345678910"));
-        assertThat(resolver.getConfigurationId("SVC-002")).isEqualTo("CONF-002");
-    }
-
-    @Test
-    void ioServiceConfigurationResolver_throwsWhenParameterIsMissing() {
-        when(ssmClient.getParameter(any(GetParameterRequest.class)))
-                .thenThrow(ParameterNotFoundException.builder().message("not found").build());
-
-        assertThatThrownBy(() -> config.ioServiceConfigurationResolver(ssmClient, objectMapper))
-                .isInstanceOfSatisfying(PnInternalException.class, e -> {
-                    assertThat(e.getProblem().getDetail()).contains(PARAMETER_NAME);
-                    assertThat(e.getProblem().getErrors().get(0).getCode())
-                            .isEqualTo(PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PARAMETERSTORE_ERROR);
-                });
-    }
-
-    @Test
-    void ioServiceConfigurationResolver_throwsWhenJsonIsMalformed() {
-        stubParameterValue("{\"SVC-001\": ");
-
-        assertThatThrownBy(() -> config.ioServiceConfigurationResolver(ssmClient, objectMapper))
-                .isInstanceOfSatisfying(PnInternalException.class, e ->
-                        assertThat(e.getProblem().getErrors().get(0).getCode())
-                                .isEqualTo(PnIoConnectorExceptionCodes.ERROR_CODE_IOCONNECTOR_PARAMETERSTORE_ERROR));
-    }
-
-    private void stubParameterValue(String value) {
+        config.setWebhookSecretsName(SECRET_NAME);
+        when(secretsManagerClient.getSecretValue(any(GetSecretValueRequest.class)))
+                .thenReturn(GetSecretValueResponse.builder().secretString("{}").build());
         when(ssmClient.getParameter(any(GetParameterRequest.class)))
                 .thenReturn(GetParameterResponse.builder()
-                        .parameter(Parameter.builder().name(PARAMETER_NAME).value(value).build())
+                        .parameter(Parameter.builder().name(PARAMETER_NAME).value(
+                                "{\"SVC-001\":{\"configurationId\":\"CONF-001\",\"organizationFiscalCode\":\"12345678910\"}}")
+                                .build())
                         .build());
+
+        IoServiceConfigurationCache cache = config.ioServiceConfigurationCache(secretsManagerClient, ssmClient, objectMapper);
+        IoServiceConfigurationResolver resolver = config.ioServiceConfigurationResolver(cache);
+
+        ArgumentCaptor<GetSecretValueRequest> secretRequest = ArgumentCaptor.forClass(GetSecretValueRequest.class);
+        ArgumentCaptor<GetParameterRequest> parameterRequest = ArgumentCaptor.forClass(GetParameterRequest.class);
+        verify(secretsManagerClient).getSecretValue(secretRequest.capture());
+        verify(ssmClient).getParameter(parameterRequest.capture());
+        assertThat(secretRequest.getValue().secretId()).isEqualTo(SECRET_NAME);
+        assertThat(parameterRequest.getValue().name()).isEqualTo(PARAMETER_NAME);
+        assertThat(resolver.getConfigurationId("SVC-001")).isEqualTo("CONF-001");
     }
 }

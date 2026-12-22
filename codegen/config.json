@@ -4,6 +4,11 @@
             "intendedUsage": "IOL",
             "servicePath": "io-connector",
             "openapiFiles": ["pn-io-connector-io-internal.yaml"]
+        },
+        {
+            "intendedUsage": "PUBLIC",
+            "servicePath": "io-connector",
+            "openapiFiles": ["pn-io-connector-webhook-internal.yaml"]
         }
     ],
     "bundlePatch": "openapi.patch"

@@ -1,0 +1,147 @@
+openapi: 3.0.1
+info:
+  title: >-
+    ${stageVariables.ProjectName}-${stageVariables.MicroServiceUniqueName}-${stageVariables.IntendedUsage}
+  version: t4edwTEvCAC90z7ep4FfG3fm3Cyq2EVcg+UPv6QlR5Y=
+servers:
+  - url: https://${stageVariables.DnsName}/{basePath}
+    variables:
+      basePath:
+        default: /${stageVariables.ServiceApiPath}
+    x-amazon-apigateway-endpoint-configuration:
+      disableExecuteApiEndpoint: true
+paths:
+  /webhook/{serviceId}:
+    post:
+      tags:
+        - IoWebhook
+      summary: Ricezione eventi di cambio stato dei messaggi da IO
+      operationId: receiveIoWebhookEvents
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: webhook-id
+          in: header
+          required: false
+          description: >-
+            Identificativo univoco della consegna. Facoltativo a livello di
+            contratto, se assente il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-timestamp
+          in: header
+          required: false
+          description: >-
+            Timestamp Unix in secondi della consegna. Facoltativo a livello di
+            contratto, se assente o fuori tolleranza il backend risponde 401.
+          schema:
+            type: string
+        - name: webhook-signature
+          in: header
+          required: false
+          description: >-
+            Firme HMAC-SHA256 nel formato v1,<base64>, separate da spazio.
+            Facoltativo a livello di contratto, se assente il backend risponde
+            401.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IoWebhookEvents'
+      responses:
+        '204':
+          description: Eventi ricevuti.
+        '400':
+          description: Body non conforme (non e' un array di oggetti).
+        '401':
+          description: >-
+            Servizio non configurato, intestazioni assenti, timestamp fuori
+            tolleranza o firma non valida.
+        '500':
+          description: Errore interno, anche nella scrittura in coda.
+        '503':
+          description: Webhook acceso per il servizio ma segreti di firma assenti.
+      x-amazon-apigateway-integration:
+        uri: >-
+          http://${stageVariables.ApplicationLoadBalancerDomain}:8080/${stageVariables.ServiceApiPath}/webhook/{serviceId}
+        connectionId: ${stageVariables.NetworkLoadBalancerLink}
+        httpMethod: ANY
+        requestParameters:
+          integration.request.header.x-pagopa-pn-cx-id: context.authorizer.cx_id
+          integration.request.header.x-pagopa-pn-cx-role: context.authorizer.cx_role
+          integration.request.header.x-pagopa-pn-uid: context.authorizer.uid
+          integration.request.header.x-pagopa-pn-jti: context.authorizer.cx_jti
+          integration.request.header.x-pagopa-pn-cx-type: context.authorizer.cx_type
+          integration.request.header.x-pagopa-pn-cx-groups: context.authorizer.cx_groups
+          integration.request.header.x-pagopa-pn-src-ch-details: context.authorizer.sourceChannelDetails
+          integration.request.header.x-pagopa-pn-src-ch: '''PUBLIC'''
+          integration.request.path.serviceId: method.request.path.serviceId
+        passthroughBehavior: when_no_match
+        connectionType: VPC_LINK
+        timeoutInMillis: 29000
+        type: http_proxy
+    options:
+      operationId: Options for /webhook/{serviceId} API CORS
+      x-amazon-apigateway-integration:
+        uri: >-
+          http://${stageVariables.ApplicationLoadBalancerDomain}:8080/${stageVariables.ServiceApiPath}/webhook/{serviceId}
+        connectionId: ${stageVariables.NetworkLoadBalancerLink}
+        httpMethod: ANY
+        requestParameters:
+          integration.request.path.serviceId: method.request.path.serviceId
+        passthroughBehavior: when_no_match
+        connectionType: VPC_LINK
+        timeoutInMillis: 29000
+        type: http_proxy
+components:
+  parameters: {}
+  schemas:
+    IoWebhookEvents:
+      type: array
+      items:
+        $ref: '#/components/schemas/IoWebhookEvent'
+    IoWebhookEvent:
+      type: object
+      additionalProperties: true
+  responses: {}
+  securitySchemes: {}
+tags:
+  - name: IoWebhook
+    description: Ricezione degli eventi di cambio stato dei messaggi inviati da IO
+x-amazon-apigateway-gateway-responses:
+  DEFAULT_5XX:
+    responseParameters:
+      gatewayresponse.header.Access-Control-Allow-Origin: '''*'''
+  DEFAULT_4XX:
+    responseParameters:
+      gatewayresponse.header.Access-Control-Allow-Origin: '''*'''
+  BAD_REQUEST_PARAMETERS:
+    responseParameters:
+      gatewayresponse.header.Access-Control-Allow-Origin: '''*'''
+    responseTemplates:
+      application/json: >-
+        {"status": 400, "title": "VALIDATION ERROR", "traceId":
+        "$context.xrayTraceId", "errors": [ { "code": "PN_INVALID_PARAMETERS",
+        "detail": "Validation errors: $context.error.validationErrorString" } ]}
+  BAD_REQUEST_BODY:
+    responseParameters:
+      gatewayresponse.header.Access-Control-Allow-Origin: '''*'''
+    responseTemplates:
+      application/json: >-
+        {"status": 400, "title": "VALIDATION ERROR", "traceId":
+        "$context.xrayTraceId", "errors": [ { "code": "PN_INVALID_BODY",
+        "detail": "Validation errors: $context.error.validationErrorString" } ]}
+x-amazon-apigateway-request-validators:
+  basic:
+    validateRequestBody: true
+    validateRequestParameters: true
+  params-only:
+    validateRequestBody: false
+    validateRequestParameters: true
+x-amazon-apigateway-request-validator: basic

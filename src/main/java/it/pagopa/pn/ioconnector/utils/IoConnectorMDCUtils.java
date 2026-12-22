@@ -4,6 +4,7 @@ import it.pagopa.pn.commons.utils.MDCUtils;
 import org.slf4j.MDC;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeNameForSends;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeValue;
+import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequestEntry;
 import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 import java.util.Collections;
@@ -94,6 +95,16 @@ public final class IoConnectorMDCUtils {
     }
 
     public static SendMessageRequest.Builder withAwsTraceHeader(SendMessageRequest.Builder builder) {
+        String traceHeader = currentXRayTraceHeader();
+        if (traceHeader != null) {
+            builder.messageSystemAttributes(Map.of(
+                    MessageSystemAttributeNameForSends.AWS_TRACE_HEADER,
+                    MessageSystemAttributeValue.builder().dataType("String").stringValue(traceHeader).build()));
+        }
+        return builder;
+    }
+
+    public static SendMessageBatchRequestEntry.Builder withAwsTraceHeader(SendMessageBatchRequestEntry.Builder builder) {
         String traceHeader = currentXRayTraceHeader();
         if (traceHeader != null) {
             builder.messageSystemAttributes(Map.of(

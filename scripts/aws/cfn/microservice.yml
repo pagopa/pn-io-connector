@@ -192,6 +192,10 @@ Parameters:
     Type: String
     Description: 'Secret ID per le API key e la whitelist del dominio legale IO'
 
+  PnIoConnectorWebhookSecretsName:
+    Type: String
+    Description: 'Secret ID per i segreti di firma dei webhook ComBO per serviceId'
+
   PnIoConnectorServiceConfigurationsParameterName:
     Type: String
     Description: 'Nome del parametro SSM con le configurazioni IO per serviceId'
@@ -242,6 +246,23 @@ Parameters:
   PnIoConnectorPollingQueueArn:
     Type: String
     Description: 'ARN of SQS queue pn-io-connector-polling-queue (from storage.yml output)'
+
+  PnIoConnectorWebhookEventsQueueName:
+    Type: String
+    Description: 'Name of SQS queue pn-io-connector-webhook-events-queue (from storage.yml output)'
+
+  PnIoConnectorWebhookEventsQueueArn:
+    Type: String
+    Description: 'ARN of SQS queue pn-io-connector-webhook-events-queue (from storage.yml output)'
+
+  ApiDnsName:
+    Type: String
+    Description: 'DNS name of the public API used to expose the IO webhook receiver'
+
+  IoWebhookWafAllowedCidrs:
+    Type: String
+    Default: ''
+    Description: 'Comma separated CIDRs allowed by the WAF of the IO webhook API; empty means the IO webhook API is not exposed'
 
   # -- Dominio legale: invio messaggi ------------------------------------------------
   DeliveryPushInputsQueueName:
@@ -309,6 +330,9 @@ Parameters:
     Default: '-Dreactor.netty.ioWorkerCount=50'
     Description: Java tool options for the Fargate tasks
 
+Conditions:
+  HasIoWebhookWafAllowedCidrs: !Not [!Equals [!Ref IoWebhookWafAllowedCidrs, '']]
+
 Resources:
   PnIoConnectorMicroservice:
     Type: AWS::CloudFormation::Stack
@@ -360,6 +384,8 @@ Resources:
         ContainerEnvEntry24: !Sub 'PN_IO_CONNECTOR_PIATTAFORMANOTIFICHEURL_CITTADINI=${SendPortalUrl}/cittadini'
         ContainerEnvEntry25: !Sub 'PN_TIMELINE_SERVICE_BASE_URL=http://${ApplicationLoadBalancerDomain}:8080'
         ContainerEnvEntry26: !Sub 'PN_DELIVERY_BASE_URL=http://${ApplicationLoadBalancerDomain}:8080'
+        ContainerEnvEntry27: !Sub 'PN_IO_CONNECTOR_WEBHOOK_SECRETS_NAME=${PnIoConnectorWebhookSecretsName}'
+        ContainerEnvEntry28: !Sub 'PN_IO_CONNECTOR_SQS_WEBHOOK_EVENTS_QUEUE_NAME=${PnIoConnectorWebhookEventsQueueName}'
         MappedPaths: '/io-connector/*'
         ECSClusterName: !Ref ECSClusterName
         Subnets: !Ref VpcEgressSubnetsIds
@@ -423,6 +449,7 @@ Resources:
             Resource:
               - !Join [ '', [ !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:' , !Ref PnIoConnectorSecretsName , '*' ] ]
               - !Join [ '', [ !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:' , !Ref PnIoConnectorLegalSecretsName , '*' ] ]
+              - !Join [ '', [ !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:' , !Ref PnIoConnectorWebhookSecretsName , '*' ] ]
           - Effect: Allow
             Action:
               - 'events:DescribeEventBus'
@@ -446,6 +473,16 @@ Resources:
               - sqs:GetQueueAttributes
             Resource: !Ref DeliveryPushInputsQueueARN
           - Effect: Allow
+            Sid: 'ReadWriteIoWebhookEventsQueue'
+            Action:
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+              - sqs:SendMessage
+              - sqs:GetQueueUrl
+              - sqs:GetQueueAttributes
+              - sqs:ChangeMessageVisibility
+            Resource: !Ref PnIoConnectorWebhookEventsQueueArn
+          - Effect: Allow
             Action:
               - cloudwatch:PutMetricData
             Resource:
@@ -467,6 +504,38 @@ Resources:
         CloudwatchLogKinesisStreamArn: !Ref LogsKinesisSourceStreamArn
         OpenApiBucketName: !Ref MicroserviceBucketName
         OpenApiBucketKey: !Sub '${MicroserviceBucketBaseKey}/docs/openapi/aws/api-io-connector-IO-aws.yaml'
+
+  PnIoConnectorWebhookPublicApi:
+    Type: AWS::CloudFormation::Stack
+    Condition: HasIoWebhookWafAllowedCidrs
+    Properties:
+      TemplateURL: !Sub '${TemplateBucketBaseUrl}/fragments/api-gw-expose-service-openapi.yaml'
+      Parameters:
+        MicroServiceUniqueName: !Sub '${ProjectName}-io-connector-webhook'
+        IntendedUsage: PUBLIC
+        DnsName: !Ref ApiDnsName
+        ProjectName: !Ref ProjectName
+        ServiceApiPath: 'io-connector'
+        NetworkLoadBalancerLink: !Ref NetworkLoadBalancerLink
+        ApplicationLoadBalancerDomain: !Ref ApplicationLoadBalancerDomain
+        AlarmSNSTopicArn: !Ref AlarmSNSTopicArn
+        CloudwatchLogKinesisStreamArn: !Ref LogsKinesisSourceStreamArn
+        OpenApiBucketName: !Ref MicroserviceBucketName
+        OpenApiBucketKey: !Sub '${MicroserviceBucketBaseKey}/docs/openapi/aws/api-io-connector-PUBLIC-aws.yaml'
+
+  PnIoConnectorWebhookPublicApiWaf:
+    Type: AWS::CloudFormation::Stack
+    Condition: HasIoWebhookWafAllowedCidrs
+    Properties:
+      TemplateURL: !Sub '${TemplateBucketBaseUrl}/fragments/api-gw-waf-acl.yaml'
+      Parameters:
+        WAFName: !Sub '${ProjectName}-io-connector-webhook-public'
+        IntendedUsage: PUBLIC
+        APIGatewayARNs: !GetAtt PnIoConnectorWebhookPublicApi.Outputs.APIGatewayARN
+        Limit: 0
+        AllowedCidrs: !Ref IoWebhookWafAllowedCidrs
+        ExcludedRule0: NoUserAgent_HEADER,SizeRestrictions_BODY,CrossSiteScripting_BODY
+        AlarmSNSTopicArn: !Ref AlarmSNSTopicArn
 
   DownloadAttachmentsLambdaSecurityGroup:
     Type: AWS::EC2::SecurityGroup

@@ -2,7 +2,9 @@
   "Parameters" : {
     "PnIoConnectorSecretsName":"Pn-Io-Connector-Secrets",
     "PnIoConnectorLegalSecretsName":"Pn-Io-Connector-Legal-Secrets",
+    "PnIoConnectorWebhookSecretsName":"Pn-Io-Connector-Webhook-Secrets",
     "PnIoConnectorServiceConfigurationsParameterName":"IoConnectorServiceConfiguration",
+    "PnCronAnalyzer": "0 */1 * * * *",
     "PnCommonsRetryMaxAttempts":"3",
     "PnCommonsConnectionTimeoutMillis":"10000",
     "PnCommonsReadTimeoutMillis":"30000",
