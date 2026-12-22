@@ -14,6 +14,7 @@ import it.pagopa.pn.ioconnector.springbootcfg.SpringAnalyzerActivation;
 import it.pagopa.pn.ioconnector.utils.LogEventCaptor;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +29,7 @@ import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,6 +58,8 @@ class WebhookEventWorkerIntegrationTest {
 
     private final Acknowledgement acknowledgement = mock(Acknowledgement.class);
 
+    private final List<String> receivedReceiptHandles = new ArrayList<>();
+
     private String queueUrl;
 
     @BeforeEach
@@ -63,6 +67,12 @@ class WebhookEventWorkerIntegrationTest {
         reset(eventBridgeProducer, acknowledgement);
         queueUrl = sqsClient.getQueueUrl(r -> r.queueName(config.getSqsWebhookEventsQueueName())).queueUrl();
         sqsClient.purgeQueue(r -> r.queueUrl(queueUrl));
+    }
+
+    @AfterEach
+    void deleteReceivedMessages() {
+        receivedReceiptHandles.forEach(receiptHandle ->
+                sqsClient.deleteMessage(r -> r.queueUrl(queueUrl).receiptHandle(receiptHandle)));
     }
 
     private IOConnectorRequestEntity saved(String requestId, OutcomeSource source) {
@@ -104,6 +114,7 @@ class WebhookEventWorkerIntegrationTest {
         assertThat(received.messages()).hasSize(1);
         String receiveCount = received.messages().get(0).attributes()
                 .get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT);
+        receivedReceiptHandles.add(received.messages().get(0).receiptHandle());
         return MessageBuilder.withPayload(body)
                 .setHeader("Sqs_ReceiptHandle", received.messages().get(0).receiptHandle())
                 .setHeader(SqsHeaders.MessageSystemAttributes.SQS_APPROXIMATE_RECEIVE_COUNT, receiveCount)

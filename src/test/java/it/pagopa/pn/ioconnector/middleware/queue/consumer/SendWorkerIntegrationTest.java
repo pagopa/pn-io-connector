@@ -34,6 +34,7 @@ import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -96,6 +97,8 @@ class SendWorkerIntegrationTest {
 
     private final Acknowledgement acknowledgement = mock(Acknowledgement.class);
 
+    private final List<String> receivedSendReceiptHandles = new ArrayList<>();
+
     private String queueUrl;
     private String pollingQueueUrl;
 
@@ -106,6 +109,12 @@ class SendWorkerIntegrationTest {
         pollingQueueUrl = sqsClient.getQueueUrl(r -> r.queueName(config.getSqsPollingQueueName())).queueUrl();
         sqsClient.purgeQueue(r -> r.queueUrl(pollingQueueUrl));
         when(dataVaultService.deanonymize(anyString())).thenAnswer(i -> i.getArgument(0));
+    }
+
+    @AfterEach
+    void deleteReceivedSendMessages() {
+        receivedSendReceiptHandles.forEach(receiptHandle ->
+                sqsClient.deleteMessage(r -> r.queueUrl(queueUrl).receiptHandle(receiptHandle)));
     }
 
     private MessageSendRequest buildRequestForService(String requestId, String serviceId) {
@@ -131,6 +140,7 @@ class SendWorkerIntegrationTest {
                 break;
             }
             count += (int) received.stream().filter(m -> m.body().contains(requestId)).count();
+            received.forEach(m -> sqsClient.deleteMessage(r -> r.queueUrl(pollingQueueUrl).receiptHandle(m.receiptHandle())));
         }
         return count;
     }
@@ -700,7 +710,9 @@ class SendWorkerIntegrationTest {
                 .waitTimeSeconds(5));
 
         assertThat(received.messages()).isNotEmpty();
-        return received.messages().get(0).receiptHandle();
+        String receiptHandle = received.messages().get(0).receiptHandle();
+        receivedSendReceiptHandles.add(receiptHandle);
+        return receiptHandle;
     }
 
     private Message<MessageSendRequest> buildMessage(MessageSendRequest request, String receiptHandle) {
