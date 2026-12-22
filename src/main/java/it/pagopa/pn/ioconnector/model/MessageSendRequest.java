@@ -29,6 +29,7 @@ public class MessageSendRequest {
     private Boolean sensitiveContent;
     private String dueDate;
     private PaymentData paymentData;
+    private List<PaymentsDataItem> paymentsData;
     private Instant pollingMaxDate;
     private Instant createdAt;
 
@@ -51,5 +52,15 @@ public class MessageSendRequest {
         private String noticeCode;
         private String creditorTaxId;
         private Boolean invalidAfterDueDate;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PaymentsDataItem {
+        private Integer amount;
+        private String noticeCode;
+        private String creditorTaxId;
     }
 }

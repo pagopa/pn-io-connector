@@ -33,6 +33,7 @@ public class IOConnectorRequestEntity {
     private List<Attachment> attachments;
     private Boolean sensitiveContent;
     private PaymentData paymentData;
+    private List<PaymentsDataItem> paymentsData;
     private List<Event> eventList;
     private String status;
     private String pollingMaxDate;
@@ -64,6 +65,17 @@ public class IOConnectorRequestEntity {
         private String creditorTaxId;
         private String payee;
         private Boolean invalidAfterDueDate;
+    }
+
+    @DynamoDbBean
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PaymentsDataItem {
+        private Integer amount;
+        private String noticeCode;
+        private String creditorTaxId;
     }
 
     @DynamoDbBean

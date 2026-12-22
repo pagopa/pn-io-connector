@@ -411,6 +411,147 @@ class MessageServiceTest {
         verify(sqsClient, never()).sendMessage(any(Consumer.class));
     }
 
+    @Test
+    void handleSendRequest_mapsPaymentsDataToSqsAndEntity() throws Exception {
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_1),
+                paymentsDataItem(CREDITOR_2, NOTICE_2).amount(2500)));
+
+        messageService.handleSendRequest("pn-delivery-push", request);
+
+        ArgumentCaptor<MessageSendRequest> sqsMsgCaptor = ArgumentCaptor.forClass(MessageSendRequest.class);
+        verify(objectMapper).writeValueAsString(sqsMsgCaptor.capture());
+        assertThat(sqsMsgCaptor.getValue().getPaymentsData()).containsExactly(
+                MessageSendRequest.PaymentsDataItem.builder().amount(1500).noticeCode(NOTICE_1).creditorTaxId(CREDITOR_1).build(),
+                MessageSendRequest.PaymentsDataItem.builder().amount(2500).noticeCode(NOTICE_2).creditorTaxId(CREDITOR_2).build());
+        assertThat(sqsMsgCaptor.getValue().getPaymentData()).isNull();
+
+        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
+        verify(requestDao).save(entityCaptor.capture());
+        assertThat(entityCaptor.getValue().getPaymentsData()).containsExactly(
+                entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1),
+                entityPaymentsDataItem(2500, CREDITOR_2, NOTICE_2));
+        assertThat(entityCaptor.getValue().getPaymentData()).isNull();
+    }
+
+    @Test
+    void handleSendRequest_withoutPaymentsData_leavesSqsAndEntityNull() throws Exception {
+        messageService.handleSendRequest("pn-delivery-push", buildRequest());
+
+        ArgumentCaptor<MessageSendRequest> sqsMsgCaptor = ArgumentCaptor.forClass(MessageSendRequest.class);
+        verify(objectMapper).writeValueAsString(sqsMsgCaptor.capture());
+        assertThat(sqsMsgCaptor.getValue().getPaymentsData()).isNull();
+
+        ArgumentCaptor<IOConnectorRequestEntity> entityCaptor = ArgumentCaptor.forClass(IOConnectorRequestEntity.class);
+        verify(requestDao).save(entityCaptor.capture());
+        assertThat(entityCaptor.getValue().getPaymentsData()).isNull();
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithSamePaymentsData_returns204() {
+        stubExistingWithPaymentsData(List.of(
+                entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1),
+                entityPaymentsDataItem(1500, CREDITOR_2, NOTICE_2)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_1),
+                paymentsDataItem(CREDITOR_2, NOTICE_2)));
+
+        assertThat(messageService.handleSendRequest("pn-delivery-push", request)).isEmpty();
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithDifferentPaymentsDataAmount_throws409() {
+        stubExistingWithPaymentsData(List.of(entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_1).amount(9999)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithDifferentPaymentsDataNoticeCode_throws409() {
+        stubExistingWithPaymentsData(List.of(entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_2)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithDifferentPaymentsDataCreditorTaxId_throws409() {
+        stubExistingWithPaymentsData(List.of(entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_2, NOTICE_1)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithPaymentsDataInDifferentOrder_throws409() {
+        stubExistingWithPaymentsData(List.of(
+                entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1),
+                entityPaymentsDataItem(1500, CREDITOR_2, NOTICE_2)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_2, NOTICE_2),
+                paymentsDataItem(CREDITOR_1, NOTICE_1)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithDifferentPaymentsDataSize_throws409() {
+        stubExistingWithPaymentsData(List.of(entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1)));
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_1),
+                paymentsDataItem(CREDITOR_2, NOTICE_2)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithPaymentsDataOnlyInRequest_throws409() {
+        stubExistingWithPaymentsData(null);
+        MessageRequest request = buildRequest().paymentsData(List.of(
+                paymentsDataItem(CREDITOR_1, NOTICE_1)));
+
+        assertConflict(request);
+    }
+
+    @Test
+    void handleSendRequest_duplicateWithPaymentsDataOnlyInEntity_throws409() {
+        stubExistingWithPaymentsData(List.of(entityPaymentsDataItem(1500, CREDITOR_1, NOTICE_1)));
+
+        assertConflict(buildRequest());
+    }
+
+    private static IOConnectorRequestEntity.PaymentsDataItem entityPaymentsDataItem(int amount, String creditorTaxId, String noticeCode) {
+        return IOConnectorRequestEntity.PaymentsDataItem.builder()
+                .amount(amount).creditorTaxId(creditorTaxId).noticeCode(noticeCode).build();
+    }
+
+    private void stubExistingWithPaymentsData(List<IOConnectorRequestEntity.PaymentsDataItem> paymentsData) {
+        IOConnectorRequestEntity existing = IOConnectorRequestEntity.builder()
+                .requestId("REQ-001")
+                .xPagopaIoConCxId("pn-delivery-push")
+                .iun("IUN-001")
+                .recipientTaxId("ANON-TAX")
+                .senderServiceId("SVC-001")
+                .subject("Test")
+                .markdown("body")
+                .paymentsData(paymentsData)
+                .status("ACCEPTED")
+                .build();
+        when(requestDao.findByIdConsistentRead("REQ-001")).thenReturn(Optional.of(existing));
+    }
+
+    private void assertConflict(MessageRequest request) {
+        assertThatThrownBy(() -> messageService.handleSendRequest("pn-delivery-push", request))
+                .isInstanceOf(PnRuntimeException.class)
+                .satisfies(ex -> assertThat(((PnRuntimeException) ex).getStatus()).isEqualTo(409));
+        verify(requestDao, never()).save(any());
+        verify(sqsClient, never()).sendMessage(any(Consumer.class));
+    }
+
     private MessageRequest buildRequest() {
         return new MessageRequest()
             .requestId("REQ-001")
